@@ -38,7 +38,7 @@ public final class MainActivity extends Activity implements Shell.Listener {
     static final String UNKNOWNAUTO = "com.mag.unknownauto";
     static final String UNKNOWNAUTO_RELEASES = "https://github.com/GitMag/UnknownAuto/releases/latest";
     private static final int MENU_HELP = 1, MENU_INSTALL = 2, MENU_KEYBOARD = 3, MENU_FULL = 4, MENU_PHONE_ON = 5,
-            MENU_AUTO_UPDATE = 6, MENU_CHECK_UPDATE = 7, MENU_NAV_SIDE = 8, MENU_POINTER = 9;
+            MENU_AUTO_UPDATE = 6, MENU_CHECK_UPDATE = 7, MENU_NAV_SIDE = 8, MENU_POINTER = 9, MENU_NAV_BUTTON = 10;
 
     private LinearLayout cards;
     private TextView section, sectionCount;
@@ -148,6 +148,8 @@ public final class MainActivity extends Activity implements Shell.Listener {
                 .setChecked(Prefs.keepPhoneOn(this));
         menu.add(0, MENU_KEYBOARD, 2, "Keyboard");
         menu.add(0, MENU_NAV_SIDE, 3, "Navigation bar side");
+        menu.add(0, MENU_NAV_BUTTON, 3, "Show/hide button in the car").setCheckable(true)
+                .setChecked(Prefs.navButton(this));
         menu.add(0, MENU_POINTER, 3, "Pointer buttons (knob)").setCheckable(true)
                 .setChecked(Prefs.pointerButtons(this));
         menu.add(0, MENU_AUTO_UPDATE, 4, "Check for updates automatically").setCheckable(true)
@@ -171,6 +173,13 @@ public final class MainActivity extends Activity implements Shell.Listener {
             boolean on = !item.isChecked();
             item.setChecked(on);
             Prefs.setKeepPhoneOn(this, on);
+            Mirror.settingsChanged();
+            return true;
+        }
+        if (item.getItemId() == MENU_NAV_BUTTON) {
+            boolean on = !item.isChecked();
+            item.setChecked(on);
+            Prefs.setNavButton(this, on);
             Mirror.settingsChanged();
             return true;
         }

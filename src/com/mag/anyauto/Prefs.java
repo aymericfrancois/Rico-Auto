@@ -27,6 +27,10 @@ public final class Prefs {
     private static final String CAR_KNOB = "car_knob";
     private static final String POINTER_TOLD = "pointer_told";
     private static final String POINTER_BUTTONS = "pointer_buttons";
+    private static final String ZOOM = "zoom";
+    private static final String NAV_BUTTON = "nav_button";
+    private static final String PHONE_APPS = "phone_layout_apps";
+    public static final int ZOOM_MIN = 80, ZOOM_MAX = 200, ZOOM_STEP = 10;
 
     private Prefs() {
     }
@@ -100,6 +104,18 @@ public final class Prefs {
 
     public static void setNavBar(Context c, boolean on) {
         p(c).edit().putBoolean(NAV_BAR, on).apply();
+    }
+
+    /**
+     * The button Android Auto shows at the top right to hide or show the navigation bar (default
+     * on). Off: the button is gone and the bar is always shown.
+     */
+    public static boolean navButton(Context c) {
+        return p(c).getBoolean(NAV_BUTTON, true);
+    }
+
+    public static void setNavButton(Context c, boolean on) {
+        p(c).edit().putBoolean(NAV_BUTTON, on).apply();
     }
 
     /** The navigation bar on the car screen's right edge instead of the left (default left). */
@@ -188,6 +204,27 @@ public final class Prefs {
 
     public static void setKeyboardOnCar(Context c, boolean onCar) {
         p(c).edit().putBoolean(KEYBOARD_ON_CAR, onCar).apply();
+    }
+
+    /** Apps that get a phone layout instead of a tablet one in the car (set per app). */
+    static boolean isPhoneLayout(Context c, ComponentName cn) {
+        return p(c).getStringSet(PHONE_APPS, new HashSet<>()).contains(cn.flattenToString());
+    }
+
+    static void setPhoneLayout(Context c, ComponentName cn, boolean on) {
+        Set<String> s = new HashSet<>(p(c).getStringSet(PHONE_APPS, new HashSet<>()));
+        if (on) s.add(cn.flattenToString());
+        else s.remove(cn.flattenToString());
+        p(c).edit().putStringSet(PHONE_APPS, s).apply();
+    }
+
+    /** How big the apps look in the car, in percent of the car screen's own density (80-200, default 100). */
+    public static int zoom(Context c) {
+        return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, p(c).getInt(ZOOM, 100)));
+    }
+
+    public static void setZoom(Context c, int percent) {
+        p(c).edit().putInt(ZOOM, Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, percent))).apply();
     }
 
     /** The app also uses the band Android Auto keeps for Apps and Back (default on). */

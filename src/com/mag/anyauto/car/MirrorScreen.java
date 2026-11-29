@@ -87,9 +87,11 @@ final class MirrorScreen extends Screen implements SurfaceCallback, Mirror.Nav {
                     .setOnClickListener(this::apps)
                     .build());
         }
-        strip.addAction(new Action.Builder().setIcon(icon(R.drawable.ic_nav_bar))
-                .setOnClickListener(mirror::toggleNav)
-                .build());
+        if (Prefs.navButton(getCarContext())) {
+            strip.addAction(new Action.Builder().setIcon(icon(R.drawable.ic_nav_bar))
+                    .setOnClickListener(mirror::toggleNav)
+                    .build());
+        }
         NavigationTemplate.Builder b = new NavigationTemplate.Builder()
                 .setActionStrip(strip.build())
                 .setMapActionStrip(new ActionStrip.Builder().addAction(Action.PAN).build())

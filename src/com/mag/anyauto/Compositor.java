@@ -82,12 +82,14 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
     static final int NONE = 0, IDLE = 1, CONNECTING = 2, PROBLEM = 3;
 
     // the navigation bar's buttons, top to bottom
-    static final int NAV_BACK = 0, NAV_APPS = 1, NAV_KEYBOARD = 2, NAV_CLOSE = 3, NAV_HIDE = 4;
+    static final int NAV_BACK = 0, NAV_APPS = 1, NAV_KEYBOARD = 2, NAV_CLOSE = 3, NAV_ZOOM_OUT = 4, NAV_ZOOM_IN = 5,
+            NAV_LAYOUT = 6, NAV_HIDE = 7;
     private static final int[] NAV_ICONS = {R.drawable.ic_back, R.drawable.ic_apps, R.drawable.ic_keyboard,
-            R.drawable.ic_close, R.drawable.ic_chevron_left};
+            R.drawable.ic_close, R.drawable.ic_zoom_out, R.drawable.ic_zoom_in,
+            R.drawable.ic_layout, R.drawable.ic_chevron_left};
     // Hide points to the screen edge the bar goes to
     private static final int NAV_HIDE_RIGHT = R.drawable.ic_chevron_right;
-    private static final String[] NAV_LABELS = {"Back", "Apps", "Keyboard", "Close", "Hide"};
+    private static final String[] NAV_LABELS = {"Back", "Apps", "Keyboard", "Close", "Zoom -", "Zoom +", "Layout", "Hide"};
     private static final int NAV_BG = 0xFF16171A;
     private static final long NAV_PRESS_MS = 180;
     // the pointer: ring radius and the bitmap's size, dp

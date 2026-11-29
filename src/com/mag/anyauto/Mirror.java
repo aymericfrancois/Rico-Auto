@@ -167,6 +167,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private ComponentName app;        // what should be on the display
     private IDisplayService pushedTo; // the service the state below belongs to
     private boolean pushedOn;
+    private static final int PHONE_SHORT_DP = 560; // under the 600 dp of a tablet
     private int pushedW, pushedH, pushedDpi;
     private boolean pushedKeep;
     private Boolean pushedKeyboard;   // keyboard on the display (true) or on the phone (false)
@@ -574,6 +575,44 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     }
 
     /** A tap on the navigation bar (worker thread). All but Apps need an open app. */
+    /** The density the apps are laid out at: the car screen's own, times the zoom setting. */
+    private int appDpi() {
+        int d = Math.round(dpi * Prefs.zoom(context) / 100f);
+        ComponentName a = app;
+        // Android calls a screen a tablet from 600 dp on its short side: a higher density brings
+        // the short side under that, which is how an app gets its phone layout
+        if (a != null && Prefs.isPhoneLayout(context, a)) {
+            int shortPx = Math.min(content.width(), content.height());
+            if (shortPx > 0) d = Math.max(d, (int) Math.ceil(shortPx * 160f / PHONE_SHORT_DP));
+        }
+        return Math.max(60, d);
+    }
+
+    /** The layout button (worker thread): this app gets the phone layout, or the tablet one again. */
+    private void toggleLayout() {
+        ComponentName a = app;
+        if (a == null) return;
+        boolean phone = !Prefs.isPhoneLayout(context, a);
+        Prefs.setPhoneLayout(context, a, phone);
+        touch.area(content.width(), content.height(), appDpi(), null);
+        say(phone ? "Phone layout for this app" : "Tablet layout for this app", false);
+        sync();
+    }
+
+    /** The zoom buttons (worker thread): a step more or less, kept for next time. */
+    private void zoomBy(int delta) {
+        int was = Prefs.zoom(context);
+        Prefs.setZoom(context, was + delta);
+        int now = Prefs.zoom(context);
+        if (now == was) {
+            say("Zoom " + now + " % (limit)", false);
+            return;
+        }
+        touch.area(content.width(), content.height(), appDpi(), null);
+        say("Zoom " + now + " %", false);
+        sync(); // the display is laid out again at the new density
+    }
+
     private void navTap(int button) {
         if (button < 0) return;
         boolean open = launched != null;
@@ -597,7 +636,17 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             case Compositor.NAV_CLOSE:
                 closeApp();
                 break;
+            case Compositor.NAV_ZOOM_OUT:
+                zoomBy(-Prefs.ZOOM_STEP);
+                break;
+            case Compositor.NAV_ZOOM_IN:
+                zoomBy(Prefs.ZOOM_STEP);
+                break;
+            case Compositor.NAV_LAYOUT:
+                toggleLayout();
+                break;
             case Compositor.NAV_HIDE:
+                if (!Prefs.navButton(context)) break; // no button to bring the bar back: it stays
                 Prefs.setNavBar(context, false);
                 applyContent();
                 main.post(listener::onMirrorChanged);
@@ -833,7 +882,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         int skip = 0;
         boolean right = Prefs.navRight(context);
         // full-width view only; with no app open there is nothing to cover, so the bar stays
-        if (car && (Prefs.navBar(context) || app == null) && r.width() >= screenW * 0.8f) {
+        if (car && (Prefs.navBar(context) || !Prefs.navButton(context) || app == null) && r.width() >= screenW * 0.8f) {
             int bw = Compositor.navWidth(screenW, dpi);
             if (right) {
                 // Android Auto's own button floats at the top right: the buttons start below it,
@@ -859,7 +908,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             content.set(r);
             Log.i(TAG, "content " + content.toShortString() + " of " + screenW + "x" + screenH);
             compositor.content(content, dpi);
-            touch.area(content.width(), content.height(), dpi, null);
+            touch.area(content.width(), content.height(), appDpi(), null);
         }
         if (px >= 0) showPointer(pointerShown); // still inside the app and the bar
         sync();
@@ -929,13 +978,13 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             }
             boolean on = screen != null;
             int w = content.width(), h = content.height();
-            if (displayId < 0 || on != pushedOn || w != pushedW || h != pushedH || dpi != pushedDpi) {
+            if (displayId < 0 || on != pushedOn || w != pushedW || h != pushedH || appDpi() != pushedDpi) {
                 // without a screen the display gets no surface: it pauses instead of drawing for nobody
-                displayId = s.show(on ? compositor.input() : null, w, h, dpi);
+                displayId = s.show(on ? compositor.input() : null, w, h, appDpi());
                 pushedOn = on;
                 pushedW = w;
                 pushedH = h;
-                pushedDpi = dpi;
+                pushedDpi = appDpi();
                 if (displayId < 0) {
                     setProblem(Shell.rootOnOldAndroid()
                             ? new Problem("Shizuku runs as root",
