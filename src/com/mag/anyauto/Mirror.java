@@ -599,6 +599,15 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         sync();
     }
 
+    /** For the preview's rail: zoom a step (+1 or -1), and the layout switch of the open app. */
+    public void zoomStep(int dir) {
+        io.post(() -> zoomBy(dir * Prefs.ZOOM_STEP));
+    }
+
+    public void layoutSwitch() {
+        io.post(this::toggleLayout);
+    }
+
     /** The zoom buttons (worker thread): a step more or less, kept for next time. */
     private void zoomBy(int delta) {
         int was = Prefs.zoom(context);

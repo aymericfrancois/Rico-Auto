@@ -23,6 +23,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Toast;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 /**
@@ -100,8 +101,10 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
         root.setBackgroundColor(Color.BLACK);
+        boolean railRight = Prefs.navRight(this); // same side as the car's navigation bar
+        if (!railRight) root.addView(rail(false), new LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(area, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
-        root.addView(rail(), new LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.MATCH_PARENT));
+        if (railRight) root.addView(rail(true), new LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
         hideSystemBars();
 
@@ -157,23 +160,29 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
     }
 
     /** Close (rare) at the top, the two toggles in the middle, Back (all the time) at the bottom. */
-    private View rail() {
+    private View rail(boolean onRight) {
         LinearLayout rail = new LinearLayout(this);
         rail.setOrientation(LinearLayout.VERTICAL);
         rail.setGravity(Gravity.CENTER_HORIZONTAL);
-        // a 1 dp hairline on the left edge
+        // a 1 dp hairline on the edge facing the picture
         LayerDrawable bg = new LayerDrawable(new Drawable[]{new ColorDrawable(0x33FFFFFF), new ColorDrawable(RAIL_BG)});
-        bg.setLayerInset(1, dp(1), 0, 0, 0);
+        if (onRight) bg.setLayerInset(1, dp(1), 0, 0, 0);
+        else bg.setLayerInset(1, 0, 0, dp(1), 0);
         rail.setBackground(bg);
         rail.setPadding(0, dp(12), 0, dp(12));
 
         rail.addView(railButton(R.drawable.ic_close, "Close", v -> finish()));
-        rail.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
+        // the middle can scroll on a short screen; Close and Back stay in place
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout mid = new LinearLayout(this);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setGravity(Gravity.CENTER_HORIZONTAL);
         direct = railButton(R.drawable.ic_touch, "Direct", v -> {
             directOn = !directOn;
             styleToggle(direct, directOn);
         });
-        rail.addView(direct);
+        mid.addView(direct);
         card = railButton(R.drawable.ic_card, "Card", v -> {
             cardOn = !cardOn;
             styleToggle(card, cardOn);
@@ -181,14 +190,28 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
         });
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(72), dp(64));
         cp.topMargin = dp(8);
-        rail.addView(card, cp);
+        mid.addView(card, cp);
         LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(dp(72), dp(64));
         kp.topMargin = dp(8);
-        rail.addView(railButton(R.drawable.ic_keyboard, "Keyboard", v -> mirror.toggleKeyboard(r -> {
+        mid.addView(railButton(R.drawable.ic_keyboard, "Keyboard", v -> mirror.toggleKeyboard(r -> {
             String m = Mirror.keyboardMessage(r);
             if (m != null) Toast.makeText(this, m, Toast.LENGTH_SHORT).show();
         })), kp);
-        rail.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
+        LinearLayout zoom = new LinearLayout(this);
+        zoom.setOrientation(LinearLayout.HORIZONTAL);
+        zoom.addView(railButton(R.drawable.ic_zoom_out, "Zoom -", v -> zoomStep(-1)), new LinearLayout.LayoutParams(dp(40), dp(64)));
+        zoom.addView(railButton(R.drawable.ic_zoom_in, "Zoom +", v -> zoomStep(1)), new LinearLayout.LayoutParams(dp(40), dp(64)));
+        LinearLayout.LayoutParams zp = new LinearLayout.LayoutParams(dp(80), dp(64));
+        zp.topMargin = dp(8);
+        mid.addView(zoom, zp);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(dp(72), dp(64));
+        lp2.topMargin = dp(8);
+        mid.addView(railButton(R.drawable.ic_layout, "Layout", v -> {
+            mirror.layoutSwitch();
+            Toast.makeText(this, "Layout switched for this app", Toast.LENGTH_SHORT).show();
+        }), lp2);
+        sv.addView(mid, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        rail.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
         // Back: filled accent, under the right thumb
         LinearLayout back = (LinearLayout) railButton(R.drawable.ic_back, "Back", v -> mirror.back());
@@ -197,6 +220,12 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
         ((TextView) back.getChildAt(1)).setTextColor(Ui.onAccent(this));
         rail.addView(back, new LinearLayout.LayoutParams(dp(64), dp(64)));
         return rail;
+    }
+
+    private void zoomStep(int dir) {
+        mirror.zoomStep(dir);
+        int z = Math.max(Prefs.ZOOM_MIN, Math.min(Prefs.ZOOM_MAX, Prefs.zoom(this) + dir * Prefs.ZOOM_STEP));
+        Toast.makeText(this, "Zoom " + z + " %", Toast.LENGTH_SHORT).show();
     }
 
     private View railButton(int icon, String label, View.OnClickListener l) {
