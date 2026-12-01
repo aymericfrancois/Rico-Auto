@@ -175,11 +175,11 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
     }
 
     /** Where in the screen surface the second display goes; empty: no split. */
-    void content2(Rect r) {
+    void content2(Rect r, float scale) {
         Rect copy = new Rect(r);
         gl.post(() -> {
             content2.set(copy);
-            if (!copy.isEmpty()) texIn2.setDefaultBufferSize(copy.width(), copy.height());
+            if (!copy.isEmpty()) texIn2.setDefaultBufferSize(Math.round(copy.width() * scale), Math.round(copy.height() * scale));
             else haveFrame2 = false;
             draw();
         });

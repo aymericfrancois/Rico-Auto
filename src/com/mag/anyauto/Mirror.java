@@ -188,6 +188,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private static final int PORTRAIT_DP = 392;        // its width in dp: an ordinary phone
     private int pushedW, pushedH, pushedDpi;
     private float renderScale = 1f;
+    private float pane2Scale = 1f;
     private boolean pushedKeep;
     private Boolean pushedKeyboard;   // keyboard on the display (true) or on the phone (false)
     private Boolean pushedPhoneOn;    // "Keep the phone's screen on"
@@ -645,6 +646,15 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         return k < 1.1f ? 1f : k;
     }
 
+    /** The pane renders at the phone's density too, like the first app (see {@link #renderK}). */
+    private float renderK2(Rect pane) {
+        if (pane.isEmpty() || app2 == null) return 1f;
+        int phone = Math.max(160, context.getResources().getDisplayMetrics().densityDpi);
+        float k = phone / Math.max(1f, (float) dpi);
+        k = Math.min(k, (float) Math.sqrt(RENDER_MAX_PIXELS / ((double) pane.width() * pane.height())));
+        return k < 1.1f ? 1f : k;
+    }
+
     /** The pane's density: the car's, times the zoom; narrow, so it is a phone layout anyway. */
     private int paneDpi() {
         return Math.max(60, Math.round(dpi * Prefs.paneZoom(context) / 100f));
@@ -1027,6 +1037,11 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         }
         try {
             if (car && e.getActionMasked() == MotionEvent.ACTION_DOWN) s.keepRunning(true);
+            if (pane2Scale != 1f) {
+                android.graphics.Matrix m = new android.graphics.Matrix();
+                m.setScale(pane2Scale, pane2Scale);
+                e.transform(m);
+            }
             s.touch2(e);
         } catch (RemoteException ex) {
             lost(s);
@@ -1098,10 +1113,12 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             pane.set(r.right - w2, r.top, r.right, r.bottom);
             r = new Rect(r.left, r.top, r.right - w2 - SPLIT_GAP_PX, r.bottom);
         }
-        if (!pane.equals(content2)) {
+        float k2 = renderK2(pane);
+        if (!pane.equals(content2) || k2 != pane2Scale) {
             content2.set(pane);
+            pane2Scale = k2;
             Log.i(TAG, "pane " + (pane.isEmpty() ? "off" : pane.toShortString()));
-            compositor.content2(pane);
+            compositor.content2(pane, pane2Scale);
             touch2.area(Math.max(1, pane.width()), Math.max(1, pane.height()), paneDpi(), null);
         }
         // the portrait layout (the nav bar's Portrait button): the app gets a phone-shaped box, centred
@@ -1263,7 +1280,8 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             return;
         }
         boolean on = screen != null;
-        int w = content2.width(), h = content2.height(), d = paneDpi();
+        int w = Math.round(content2.width() * pane2Scale), h = Math.round(content2.height() * pane2Scale);
+        int d = Math.round(paneDpi() * pane2Scale);
         if (displayId2 < 0 || on != pushed2On || w != pushed2W || h != pushed2H || d != pushed2Dpi) {
             displayId2 = s.show2(on ? compositor.input2() : null, w, h, d);
             pushed2On = on;

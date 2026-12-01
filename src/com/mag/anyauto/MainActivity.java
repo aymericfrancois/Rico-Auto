@@ -290,10 +290,6 @@ public final class MainActivity extends Activity implements Shell.Listener {
             new AlertDialog.Builder(this)
                     .setTitle("Car screen log")
                     .setMessage(text)
-                    .setPositiveButton("Share", (d, w) -> {
-                        Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
-                        startActivity(Intent.createChooser(i, "Share"));
-                    })
                     .setNegativeButton("Close", null)
                     .show();
             return true;

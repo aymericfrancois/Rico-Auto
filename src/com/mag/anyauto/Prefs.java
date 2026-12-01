@@ -152,7 +152,19 @@ public final class Prefs {
         String[] old = carLog(c).isEmpty() ? new String[0] : carLog(c).split("\n");
         StringBuilder sb = new StringBuilder();
         for (int i = Math.max(0, old.length - (CAR_LOG_LINES - 1)); i < old.length; i++) sb.append(old[i]).append('\n');
-        p(c).edit().putString(CAR_LOG, sb.append(line).toString()).apply();
+        String all = sb.append(line).toString();
+        p(c).edit().putString(CAR_LOG, all).apply();
+        // also as a file, which adb can read: /sdcard/Android/data/<package>/files/car_log.txt
+        try {
+            java.io.File dir = c.getExternalFilesDir(null);
+            if (dir != null) {
+                try (java.io.FileWriter w = new java.io.FileWriter(new java.io.File(dir, "car_log.txt"))) {
+                    w.write(all + "\n");
+                }
+            }
+        } catch (Exception ignore) {
+            // the preference has it anyway
+        }
     }
 
     /** The Home card "The phone's screen turns off in the car" was dismissed. */
