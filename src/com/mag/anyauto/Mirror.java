@@ -185,6 +185,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private static final float PORTRAIT_ASPECT = 0.5f; // the portrait box: width / height
     private static final double RENDER_MAX_PIXELS = 6_000_000;
     private static final int AA_BUTTON_DP = 64;       // the band under Android Auto's show/hide button
+    private static final int PANE_DP = 360;           // the second pane's width in dp at zoom 100 %
     private static final int PORTRAIT_DP = 392;        // its width in dp: an ordinary phone
     private int pushedW, pushedH, pushedDpi;
     private float renderScale = 1f;
@@ -650,14 +651,17 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private float renderK2(Rect pane) {
         if (pane.isEmpty() || app2 == null) return 1f;
         int phone = Math.max(160, context.getResources().getDisplayMetrics().densityDpi);
-        float k = phone / Math.max(1f, (float) dpi);
+        float k = phone / Math.max(1f, pane.width() * 160f / PANE_DP);
         k = Math.min(k, (float) Math.sqrt(RENDER_MAX_PIXELS / ((double) pane.width() * pane.height())));
         return k < 1.1f ? 1f : k;
     }
 
     /** The pane's density: the car's, times the zoom; narrow, so it is a phone layout anyway. */
     private int paneDpi() {
-        return Math.max(60, Math.round(dpi * Prefs.paneZoom(context) / 100f));
+        // laid out like a phone of PANE_DP dp wide at zoom 100 %: a narrow pane at the car's density
+        // is under 300 dp, where apps like ABRP cram and cut their widgets
+        float base = content2.width() > 0 ? content2.width() * 160f / PANE_DP : dpi;
+        return Math.max(60, Math.round(base * Prefs.paneZoom(context) / 100f));
     }
 
     /** The zoom of what the zoom buttons act on: the pane after a tap in it, else the first app. */
