@@ -61,7 +61,7 @@ final class AppsScreen extends Screen {
         if (apps.isEmpty()) {
             return new MessageTemplate.Builder(
                     "No apps chosen yet.\nOpen AnyAuto on the phone and tick the apps for the car.")
-                    .setTitle("AnyAuto")
+                    .setTitle("Rico Auto")
                     .setHeaderAction(Action.APP_ICON)
                     .setIcon(CarIcon.APP_ICON)
                     .build();
