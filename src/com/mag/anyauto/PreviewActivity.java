@@ -224,8 +224,8 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
 
     private void zoomStep(int dir) {
         mirror.zoomStep(dir);
-        int z = Math.max(Prefs.ZOOM_MIN, Math.min(Prefs.ZOOM_MAX, Prefs.zoom(this) + dir * Prefs.ZOOM_STEP));
-        Toast.makeText(this, "Zoom " + z + " %", Toast.LENGTH_SHORT).show();
+        // the zoom is applied on the worker thread: show the level once it is stored
+        view.postDelayed(() -> Toast.makeText(this, "Zoom " + mirror.activeZoom() + " %", Toast.LENGTH_SHORT).show(), 150);
     }
 
     private View railButton(int icon, String label, View.OnClickListener l) {

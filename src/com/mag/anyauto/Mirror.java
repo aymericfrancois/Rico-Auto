@@ -154,7 +154,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private int displayId2 = -1;
     private int pushed2W, pushed2H, pushed2Dpi;
     private boolean pushed2On;
-    private boolean pane2Active;      // the last tap was in the pane: scrolls and Back go there
+    private volatile boolean pane2Active;      // the last tap was in the pane: scrolls and Back go there
     private final Rect navBar = new Rect(); // the car's navigation bar, or empty
     private int navSkip;                    // px at its top without buttons (under Android Auto's button)
     private boolean navRight;
@@ -607,7 +607,12 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
 
     /** The pane's density: the car's, times the zoom; narrow, so it is a phone layout anyway. */
     private int paneDpi() {
-        return Math.max(60, Math.round(dpi * Prefs.zoom(context) / 100f));
+        return Math.max(60, Math.round(dpi * Prefs.paneZoom(context) / 100f));
+    }
+
+    /** The zoom of what the zoom buttons act on: the pane after a tap in it, else the first app. */
+    public int activeZoom() {
+        return pane2Active && !content2.isEmpty() ? Prefs.paneZoom(context) : Prefs.zoom(context);
     }
 
     /** The layout button (worker thread): this app gets the phone layout, or the tablet one again. */
@@ -632,15 +637,19 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
 
     /** The zoom buttons (worker thread): a step more or less, kept for next time. */
     private void zoomBy(int delta) {
-        int was = Prefs.zoom(context);
-        Prefs.setZoom(context, was + delta);
-        int now = Prefs.zoom(context);
+        boolean pane = pane2Active && !content2.isEmpty(); // the zoom buttons act on the pane last touched
+        int was = pane ? Prefs.paneZoom(context) : Prefs.zoom(context);
+        if (pane) Prefs.setPaneZoom(context, was + delta);
+        else Prefs.setZoom(context, was + delta);
+        int now = pane ? Prefs.paneZoom(context) : Prefs.zoom(context);
+        String who = pane ? " (second app)" : "";
         if (now == was) {
-            say("Zoom " + now + " % (limit)", false);
+            say("Zoom " + now + " %" + who + " (limit)", false);
             return;
         }
-        touch.area(content.width(), content.height(), appDpi(), null);
-        say("Zoom " + now + " %", false);
+        if (pane) touch2.area(content2.width(), content2.height(), paneDpi(), null);
+        else touch.area(content.width(), content.height(), appDpi(), null);
+        say("Zoom " + now + " %" + who, false);
         sync(); // the display is laid out again at the new density
     }
 

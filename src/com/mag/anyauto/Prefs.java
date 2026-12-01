@@ -229,6 +229,15 @@ public final class Prefs {
         else p(c).edit().putString("split_app", cn.flattenToString()).apply();
     }
 
+    /** How big the split pane's app looks, in percent (80-200, default 100). */
+    public static int paneZoom(Context c) {
+        return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, p(c).getInt("pane_zoom", 100)));
+    }
+
+    public static void setPaneZoom(Context c, int percent) {
+        p(c).edit().putInt("pane_zoom", Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, percent))).apply();
+    }
+
     /** The pane's share of the width in percent (20-50, default 33). */
     public static int splitShare(Context c) {
         return Math.max(20, Math.min(50, p(c).getInt("split_share", 33)));
