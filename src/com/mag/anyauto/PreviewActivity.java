@@ -182,7 +182,7 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
             directOn = !directOn;
             styleToggle(direct, directOn);
         });
-        mid.addView(direct);
+        // (Direct stays off: not shown, the card and the gestures are enough)
         card = railButton(R.drawable.ic_card, "Card", v -> {
             cardOn = !cardOn;
             styleToggle(card, cardOn);
@@ -191,12 +191,6 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(72), dp(64));
         cp.topMargin = dp(8);
         mid.addView(card, cp);
-        LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(dp(72), dp(64));
-        kp.topMargin = dp(8);
-        mid.addView(railButton(R.drawable.ic_keyboard, "Keyboard", v -> mirror.toggleKeyboard(r -> {
-            String m = Mirror.keyboardMessage(r);
-            if (m != null) Toast.makeText(this, m, Toast.LENGTH_SHORT).show();
-        })), kp);
         LinearLayout zoom = new LinearLayout(this);
         zoom.setOrientation(LinearLayout.HORIZONTAL);
         zoom.addView(railButton(R.drawable.ic_zoom_out, "Zoom -", v -> zoomStep(-1)), new LinearLayout.LayoutParams(dp(40), dp(64)));

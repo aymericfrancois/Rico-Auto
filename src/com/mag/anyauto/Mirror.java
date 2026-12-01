@@ -155,6 +155,9 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private int pushed2W, pushed2H, pushed2Dpi;
     private boolean pushed2On;
     private volatile boolean pickPane;
+    private long lastBack;
+    private int backCount;
+    private static final long BACK_SPAM_MS = 900;
     private volatile boolean pane2Active;      // the last tap was in the pane: scrolls and Back go there
     private final Rect navBar = new Rect(); // the car's navigation bar, or empty
     private int navSkip;                    // px at its top without buttons (under Android Auto's button)
@@ -182,6 +185,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private static final int AA_BUTTON_DP = 64;       // the band under Android Auto's show/hide button
     private static final int PORTRAIT_DP = 392;        // its width in dp: an ordinary phone
     private int pushedW, pushedH, pushedDpi;
+    private float renderScale = 1f;
     private boolean pushedKeep;
     private Boolean pushedKeyboard;   // keyboard on the display (true) or on the phone (false)
     private Boolean pushedPhoneOn;    // "Keep the phone's screen on"
@@ -622,6 +626,18 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         return Math.max(60, d);
     }
 
+    /**
+     * The portrait layout renders at a phone's own pixel density (some apps, ABRP among them, size
+     * their widgets from the phone's density and not the display's) and the compositor scales it
+     * down into the box: the display is this many times the box.
+     */
+    private float renderK(int boxW) {
+        ComponentName a = app;
+        if (a == null || boxW <= 0 || !Prefs.isPhoneLayout(context, a)) return 1f;
+        int phone = Math.max(160, context.getResources().getDisplayMetrics().densityDpi);
+        return Math.max(1f, phone * (float) PORTRAIT_DP / (160f * boxW));
+    }
+
     /** The pane's density: the car's, times the zoom; narrow, so it is a phone layout anyway. */
     private int paneDpi() {
         return Math.max(60, Math.round(dpi * Prefs.paneZoom(context) / 100f));
@@ -687,10 +703,16 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
                 });
                 break;
             case Compositor.NAV_SPLIT:
-                if (Prefs.splitApp(context) != null) {
-                    Prefs.setSplitApp(context, null);
-                    say("Split view off", false);
-                    applyContent();
+                ComponentName second = Prefs.splitApp(context);
+                if (second != null && app != null) {
+                    // swap the two apps: the big one goes to the narrow pane and the other way
+                    ComponentName first = app;
+                    Prefs.setSplitApp(context, first);
+                    app = second;
+                    launched = null;
+                    launched2 = null;
+                    say("Swapped", false);
+                    relayout();
                 } else {
                     pickPane = true;
                     say("Choose the second app", false);
@@ -701,7 +723,11 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
                 }
                 break;
             case Compositor.NAV_CLOSE:
-                closeApp();
+                if (pane2Active && !content2.isEmpty()) { // the second app was the last touched: close its pane
+                    Prefs.setSplitApp(context, null);
+                    say("Split view off", false);
+                    applyContent();
+                } else closeApp();
                 break;
             case Compositor.NAV_ZOOM_OUT:
                 zoomBy(-Prefs.ZOOM_STEP);
@@ -846,6 +872,18 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
 
     /** The app's Back (the car's Back button, the preview's rail). */
     public void back() {
+        // Back pressed three times in a row: the app has nothing left to go back to, show the apps
+        long now = SystemClock.uptimeMillis();
+        backCount = now - lastBack < BACK_SPAM_MS ? backCount + 1 : 1;
+        lastBack = now;
+        if (backCount >= 3) {
+            backCount = 0;
+            main.post(() -> {
+                Nav n = nav;
+                if (n != null) n.apps();
+            });
+            return;
+        }
         io.post(() -> {
             // like a finger on the app: wakes the phone again if the user had put it to sleep
             if (car && pushedKeep) call(s -> s.keepRunning(true));
@@ -930,6 +968,11 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         try {
             // a finger on the car screen wakes the phone again if the user had put it to sleep
             if (car && e.getActionMasked() == MotionEvent.ACTION_DOWN) s.keepRunning(true);
+            if (renderScale != 1f) {
+                android.graphics.Matrix m = new android.graphics.Matrix();
+                m.setScale(renderScale, renderScale);
+                e.transform(m);
+            }
             s.touch(e);
         } catch (RemoteException ex) {
             lost(s);
@@ -1030,10 +1073,12 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             r = new Rect(left, r.top, left + w, r.bottom);
         }
         compositor.nav(navBar, navSkip, navRight, launched != null);
-        if (!r.equals(content)) {
+        float k = renderK(r.width());
+        if (!r.equals(content) || k != renderScale) {
             content.set(r);
+            renderScale = k;
             Log.i(TAG, "content " + content.toShortString() + " of " + screenW + "x" + screenH);
-            compositor.content(content, dpi);
+            compositor.content(content, dpi, renderScale);
             touch.area(content.width(), content.height(), appDpi(), null);
         }
         if (px >= 0) showPointer(pointerShown); // still inside the app and the bar
@@ -1105,14 +1150,15 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
                 return;
             }
             boolean on = screen != null;
-            int w = content.width(), h = content.height();
-            if (displayId < 0 || on != pushedOn || w != pushedW || h != pushedH || appDpi() != pushedDpi) {
+            int w = Math.round(content.width() * renderScale), h = Math.round(content.height() * renderScale);
+            int rd = Math.round(appDpi() * renderScale);
+            if (displayId < 0 || on != pushedOn || w != pushedW || h != pushedH || rd != pushedDpi) {
                 // without a screen the display gets no surface: it pauses instead of drawing for nobody
-                displayId = s.show(on ? compositor.input() : null, w, h, appDpi());
+                displayId = s.show(on ? compositor.input() : null, w, h, rd);
                 pushedOn = on;
                 pushedW = w;
                 pushedH = h;
-                pushedDpi = appDpi();
+                pushedDpi = rd;
                 if (displayId < 0) {
                     setProblem(Shell.rootOnOldAndroid()
                             ? new Problem("Shizuku runs as root",

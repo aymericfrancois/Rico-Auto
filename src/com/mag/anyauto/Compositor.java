@@ -213,12 +213,12 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
     }
 
     /** Where in the screen surface the display goes, and so the size of {@link #input()}'s buffers. */
-    void content(Rect r, int dpi) {
+    void content(Rect r, int dpi, float scale) {
         Rect copy = new Rect(r);
         gl.post(() -> {
             content.set(copy);
             this.dpi = Math.max(1, dpi);
-            texIn.setDefaultBufferSize(copy.width(), copy.height());
+            texIn.setDefaultBufferSize(Math.round(copy.width() * scale), Math.round(copy.height() * scale));
             renderOverlay();
             if (cursorDpi != this.dpi) renderCursor();
             draw();
