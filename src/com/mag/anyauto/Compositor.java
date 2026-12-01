@@ -148,6 +148,13 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
     private Surface input;
     private final float[] texM = new float[16];
     private boolean haveFrame;
+    // the split view's second display: its own texture, drawn beside the first
+    private final Rect content2 = new Rect();
+    private int texture2Ext;
+    private SurfaceTexture texIn2;
+    private Surface input2;
+    private final float[] texM2 = new float[16];
+    private boolean haveFrame2;
     private volatile boolean released;
 
     Compositor(Context context) {
@@ -160,6 +167,22 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
     /** The surface the virtual display draws into; its buffers are the content size. */
     Surface input() {
         return input;
+    }
+
+    /** The surface of the second display (the split pane); its buffers are the pane's size. */
+    Surface input2() {
+        return input2;
+    }
+
+    /** Where in the screen surface the second display goes; empty: no split. */
+    void content2(Rect r) {
+        Rect copy = new Rect(r);
+        gl.post(() -> {
+            content2.set(copy);
+            if (!copy.isEmpty()) texIn2.setDefaultBufferSize(copy.width(), copy.height());
+            else haveFrame2 = false;
+            draw();
+        });
     }
 
     /** Draws into this screen surface from now on (waits until done). */
@@ -303,6 +326,8 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
             dropWindow();
             if (input != null) input.release();
             if (texIn != null) texIn.release();
+            if (input2 != null) input2.release();
+            if (texIn2 != null) texIn2.release();
             if (dpy != EGL14.EGL_NO_DISPLAY) {
                 EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
                 if (pbuffer != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(dpy, pbuffer);
@@ -319,8 +344,13 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
         if (released) return;
         makeCurrent(window != EGL14.EGL_NO_SURFACE ? window : pbuffer);
         st.updateTexImage(); // always: frees the display's buffer even with no screen surface
-        st.getTransformMatrix(texM);
-        haveFrame = true;
+        if (st == texIn2) {
+            st.getTransformMatrix(texM2);
+            haveFrame2 = true;
+        } else {
+            st.getTransformMatrix(texM);
+            haveFrame = true;
+        }
         draw();
     }
 
@@ -366,6 +396,18 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
         texIn.setDefaultBufferSize(1, 1);
         texIn.setOnFrameAvailableListener(this, gl);
         input = new Surface(texIn);
+
+        GLES20.glGenTextures(1, t, 0);
+        texture2Ext = t[0];
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture2Ext);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        texIn2 = new SurfaceTexture(texture2Ext);
+        texIn2.setDefaultBufferSize(1, 1);
+        texIn2.setOnFrameAvailableListener(this, gl);
+        input2 = new Surface(texIn2);
     }
 
     private static int texture2D() {
@@ -406,6 +448,10 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
             } else if (haveFrame) {
                 quadWith(program, aPos, aTex, uTexM, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture, texM);
             }
+        }
+        if (!content2.isEmpty() && haveFrame2) {
+            GLES20.glViewport(content2.left, surfaceH - content2.bottom, content2.width(), content2.height());
+            quadWith(program, aPos, aTex, uTexM, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture2Ext, texM2);
         }
         if (!nav.isEmpty() && navReady) {
             GLES20.glViewport(nav.left, surfaceH - nav.bottom, nav.width(), nav.height());

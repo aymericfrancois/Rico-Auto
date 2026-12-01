@@ -218,6 +218,26 @@ public final class Prefs {
         p(c).edit().putStringSet(PHONE_APPS, s).apply();
     }
 
+    /** The split view: a second app in a narrow pane beside the open one (null: no split). */
+    public static ComponentName splitApp(Context c) {
+        String f = p(c).getString("split_app", null);
+        return f == null ? null : ComponentName.unflattenFromString(f);
+    }
+
+    public static void setSplitApp(Context c, ComponentName cn) {
+        if (cn == null) p(c).edit().remove("split_app").apply();
+        else p(c).edit().putString("split_app", cn.flattenToString()).apply();
+    }
+
+    /** The pane's share of the width in percent (20-50, default 33). */
+    public static int splitShare(Context c) {
+        return Math.max(20, Math.min(50, p(c).getInt("split_share", 33)));
+    }
+
+    public static void setSplitShare(Context c, int percent) {
+        p(c).edit().putInt("split_share", Math.max(20, Math.min(50, percent))).apply();
+    }
+
     /** How big the apps look in the car, in percent of the car screen's own density (80-200, default 100). */
     public static int zoom(Context c) {
         return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, p(c).getInt(ZOOM, 100)));

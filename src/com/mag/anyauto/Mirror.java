@@ -146,6 +146,15 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private final Rect stable = new Rect(), visible = new Rect();
     private Rect forced;              // the preview's simulated dashboard card
     private final Rect content = new Rect();
+    // the split view: a second app in a pane at the right of the first (empty: no split)
+    private final Rect content2 = new Rect();
+    private final Touch touch2;
+    private ComponentName app2;
+    private volatile ComponentName launched2;
+    private int displayId2 = -1;
+    private int pushed2W, pushed2H, pushed2Dpi;
+    private boolean pushed2On;
+    private boolean pane2Active;      // the last tap was in the pane: scrolls and Back go there
     private final Rect navBar = new Rect(); // the car's navigation bar, or empty
     private int navSkip;                    // px at its top without buttons (under Android Auto's button)
     private boolean navRight;
@@ -167,6 +176,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private ComponentName app;        // what should be on the display
     private IDisplayService pushedTo; // the service the state below belongs to
     private boolean pushedOn;
+    private static final int SPLIT_GAP_PX = 4; // black line between the two apps
     private static final int PHONE_SHORT_DP = 560; // under the 600 dp of a tablet
     private int pushedW, pushedH, pushedDpi;
     private boolean pushedKeep;
@@ -188,6 +198,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         thread.start();
         io = new Handler(thread.getLooper());
         touch = new Touch(io, this);
+        touch2 = new Touch(io, this::inject2);
         Shell.addListener(this);
     }
 
@@ -305,7 +316,13 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     /** A tap at a point of the screen surface: the navigation bar's, or the app's (worker thread). */
     private void tap(float x, float y) {
         if (navBar.contains((int) x, (int) y)) navTap(Compositor.navButton(navBar, navSkip, dpi, y));
-        else if (content.contains((int) x, (int) y)) touch.click(x - content.left, y - content.top);
+        else if (content2.contains((int) x, (int) y)) {
+            pane2Active = true;
+            touch2.click(x - content2.left, y - content2.top);
+        } else if (content.contains((int) x, (int) y)) {
+            pane2Active = false;
+            touch.click(x - content.left, y - content.top);
+        }
     }
 
     /**
@@ -588,6 +605,11 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         return Math.max(60, d);
     }
 
+    /** The pane's density: the car's, times the zoom; narrow, so it is a phone layout anyway. */
+    private int paneDpi() {
+        return Math.max(60, Math.round(dpi * Prefs.zoom(context) / 100f));
+    }
+
     /** The layout button (worker thread): this app gets the phone layout, or the tablet one again. */
     private void toggleLayout() {
         ComponentName a = app;
@@ -698,13 +720,16 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     public void scroll(float dx, float dy) {
         io.post(() -> {
             if (panning) movePointer(dx, dy);
+            else if (pane2Active && !content2.isEmpty()) touch2.scroll(dx, dy);
             else touch.scroll(dx, dy);
         });
     }
 
     public void fling(float vx, float vy) {
         io.post(() -> {
-            if (!panning) touch.fling(vx, vy);
+            if (panning) return;
+            if (pane2Active && !content2.isEmpty()) touch2.fling(vx, vy);
+            else touch.fling(vx, vy);
         });
     }
 
@@ -721,7 +746,13 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
                     y = content.exactCenterY();
                 }
             }
-            touch.scale(x - content.left, y - content.top, factor);
+            if (content2.contains((int) x, (int) y)) {
+                pane2Active = true;
+                touch2.scale(x - content2.left, y - content2.top, factor);
+            } else {
+                if (content.contains((int) x, (int) y)) pane2Active = false;
+                touch.scale(x - content.left, y - content.top, factor);
+            }
         });
     }
 
@@ -730,8 +761,13 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         MotionEvent copy = MotionEvent.obtain(e);
         copy.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
         io.post(() -> {
-            copy.offsetLocation(-content.left, -content.top);
-            inject(copy);
+            if (!content2.isEmpty() && copy.getX() >= content2.left) {
+                copy.offsetLocation(-content2.left, -content2.top);
+                inject2(copy);
+            } else {
+                copy.offsetLocation(-content.left, -content.top);
+                inject(copy);
+            }
         });
     }
 
@@ -777,7 +813,8 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         io.post(() -> {
             // like a finger on the app: wakes the phone again if the user had put it to sleep
             if (car && pushedKeep) call(s -> s.keepRunning(true));
-            call(s -> s.key(KeyEvent.KEYCODE_BACK));
+            if (pane2Active && !content2.isEmpty()) call(s -> s.key2(KeyEvent.KEYCODE_BACK));
+            else call(s -> s.key(KeyEvent.KEYCODE_BACK));
         });
     }
 
@@ -865,6 +902,22 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         }
     }
 
+    private void inject2(MotionEvent e) {
+        IDisplayService s = pushedTo;
+        if (s == null || displayId2 < 0) {
+            e.recycle();
+            return;
+        }
+        try {
+            if (car && e.getActionMasked() == MotionEvent.ACTION_DOWN) s.keepRunning(true);
+            s.touch2(e);
+        } catch (RemoteException ex) {
+            lost(s);
+        } finally {
+            e.recycle();
+        }
+    }
+
     // ------------------------------------------------------------------ worker thread
 
     /** The navigation bar may come or go: lay out again, or just sync before the first surface. */
@@ -911,6 +964,20 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             navRight = right;
             Log.i(TAG, "navigation bar " + (bar.isEmpty() ? "hidden" : bar.toShortString()
                     + (right ? " (right, buttons from +" + skip + ")" : " (left)")));
+        }
+        // the split view: the second app's pane takes the right of the area, if it is wide enough
+        Rect pane = new Rect();
+        app2 = Prefs.splitApp(context);
+        if (app2 != null && app != null && r.width() >= screenW * 0.5f) {
+            int w2 = Math.round(r.width() * Prefs.splitShare(context) / 100f);
+            pane.set(r.right - w2, r.top, r.right, r.bottom);
+            r = new Rect(r.left, r.top, r.right - w2 - SPLIT_GAP_PX, r.bottom);
+        }
+        if (!pane.equals(content2)) {
+            content2.set(pane);
+            Log.i(TAG, "pane " + (pane.isEmpty() ? "off" : pane.toShortString()));
+            compositor.content2(pane);
+            touch2.area(Math.max(1, pane.width()), Math.max(1, pane.height()), paneDpi(), null);
         }
         compositor.nav(navBar, navSkip, navRight, launched != null);
         if (!r.equals(content)) {
@@ -979,6 +1046,8 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             pushedPhoneOn = null;
             displayId = -1;
             launched = null;
+            displayId2 = -1;
+            launched2 = null;
         }
         try {
             if (content.isEmpty()) {
@@ -1039,11 +1108,47 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
                 compositor.nav(navBar, navSkip, navRight, true);
             }
             if (launched == null) compositor.nav(navBar, navSkip, navRight, false);
+            sync2(s);
             setProblem(null);
         } catch (DeadObjectException e) {
             lost(s);
         } catch (RemoteException e) {
             setProblem(new Problem("Can't reach the display service", String.valueOf(e)));
+        }
+    }
+
+    /** The split view's second display and app (worker thread); no pane: the display goes. */
+    private void sync2(IDisplayService s) throws RemoteException {
+        if (content2.isEmpty() || app2 == null) {
+            if (displayId2 >= 0) {
+                s.close2();
+                displayId2 = -1;
+                launched2 = null;
+                pane2Active = false;
+            }
+            return;
+        }
+        boolean on = screen != null;
+        int w = content2.width(), h = content2.height(), d = paneDpi();
+        if (displayId2 < 0 || on != pushed2On || w != pushed2W || h != pushed2H || d != pushed2Dpi) {
+            displayId2 = s.show2(on ? compositor.input2() : null, w, h, d);
+            pushed2On = on;
+            pushed2W = w;
+            pushed2H = h;
+            pushed2Dpi = d;
+            if (displayId2 < 0) {
+                Log.w(TAG, "pane: " + s.lastError());
+                return;
+            }
+        }
+        if (!app2.equals(launched2)) {
+            String r = s.launch2(app2);
+            if ("ok".equals(r)) {
+                launched2 = app2;
+                Log.i(TAG, "opened " + app2.flattenToShortString() + " in the pane, display " + displayId2);
+            } else {
+                Log.w(TAG, "pane: " + r);
+            }
         }
     }
 

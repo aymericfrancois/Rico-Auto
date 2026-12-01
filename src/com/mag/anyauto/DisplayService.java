@@ -78,6 +78,11 @@ public final class DisplayService extends IDisplayService.Stub {
     private DisplayManager dm;
     private VirtualDisplay display;
     private volatile int displayId = -1;
+    // the second display, for the split view (a narrow pane beside the first)
+    private VirtualDisplay display2;
+    private volatile int displayId2 = -1;
+    private Surface surface2;
+    private int width2, height2, dpi2;
     private Surface surface;
     private int width, height, dpi, flags;
     private volatile String lastError = "";
@@ -127,11 +132,11 @@ public final class DisplayService extends IDisplayService.Stub {
         try {
             Surface old = surface;
             if (display == null) {
-                display = create(w, h, d, s);
+                display = create("AnyAuto", w, h, d, s);
                 displayId = display.getDisplay().getDisplayId();
                 Log.i(TAG, "display " + displayId + " " + w + "x" + h + "@" + d + " flags 0x" + Integer.toHexString(flags));
-                keepLandscape();
-                applyKeyboard();
+                keepLandscape(displayId);
+                applyKeyboard(displayId);
                 ownGroup = ownGroup(displayId);
                 Log.i(TAG, "display " + displayId + (ownGroup
                         ? " has its own display group: the phone is left alone"
@@ -162,7 +167,7 @@ public final class DisplayService extends IDisplayService.Stub {
     }
 
     /** Tries the full flag set first and drops the newer, permission-gated flags one step at a time. */
-    private VirtualDisplay create(int w, int h, int d, Surface s) throws Exception {
+    private VirtualDisplay create(String name, int w, int h, int d, Surface s) throws Exception {
         DisplayManager dm = dm();
         int sdk = Build.VERSION.SDK_INT;
         // no DEVICE_DISPLAY_GROUP (it belongs to virtual devices; we have none)
@@ -177,7 +182,7 @@ public final class DisplayService extends IDisplayService.Stub {
         for (int f : tries) {
             if (f < 0) continue;
             try {
-                VirtualDisplay vd = dm.createVirtualDisplay("AnyAuto", w, h, d, s, f);
+                VirtualDisplay vd = dm.createVirtualDisplay(name, w, h, d, s, f);
                 if (vd != null) {
                     flags = f;
                     return vd;
@@ -194,7 +199,8 @@ public final class DisplayService extends IDisplayService.Stub {
     public synchronized void keyboardHere(boolean here) {
         if (keyboardHere == here) return;
         keyboardHere = here;
-        if (display != null) applyKeyboard();
+        if (display != null) applyKeyboard(displayId);
+        if (display2 != null) applyKeyboard(displayId2);
         // a keyboard on the phone needs the phone's screen on
         applyPhoneMode();
     }
@@ -240,8 +246,7 @@ public final class DisplayService extends IDisplayService.Stub {
      * card stays portrait. Any one of the three settings was enough on Android 14; each is best
      * effort (all need SET_ORIENTATION, which the shell user has).
      */
-    private void keepLandscape() {
-        int id = displayId;
+    private void keepLandscape(int id) {
         Object wm;
         try {
             wm = windowManager();
@@ -283,8 +288,7 @@ public final class DisplayService extends IDisplayService.Stub {
         Log.i(TAG, "display " + id + " stays as it is:" + (done.length() == 0 ? " nothing applied" : done));
     }
 
-    private void applyKeyboard() {
-        int id = displayId;
+    private void applyKeyboard(int id) {
         boolean here = keyboardHere;
         if ((flags & TRUSTED) == 0) {
             if (here) Log.i(TAG, "display not trusted: the keyboard stays on the phone");
@@ -534,6 +538,16 @@ public final class DisplayService extends IDisplayService.Stub {
     @Override
     public synchronized String launch(ComponentName component) {
         if (display == null) return "no display";
+        return launchOn(component, displayId);
+    }
+
+    @Override
+    public synchronized String launch2(ComponentName component) {
+        if (display2 == null) return "no second display";
+        return launchOn(component, displayId2);
+    }
+
+    private String launchOn(ComponentName component, int displayId) {
         Intent intent = new Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LAUNCHER)
                 .setComponent(component)
@@ -624,6 +638,61 @@ public final class DisplayService extends IDisplayService.Stub {
     }
 
     @Override
+    public synchronized int show2(Surface s, int w, int h, int d) {
+        try {
+            Surface old = surface2;
+            if (display2 == null) {
+                display2 = create("AnyAuto 2", w, h, d, s);
+                displayId2 = display2.getDisplay().getDisplayId();
+                Log.i(TAG, "display 2: " + displayId2 + " " + w + "x" + h + "@" + d);
+                keepLandscape(displayId2);
+                applyKeyboard(displayId2);
+            } else {
+                display2.setSurface(s);
+                if (w > 0 && h > 0 && d > 0 && (w != width2 || h != height2 || d != dpi2)) {
+                    display2.resize(w, h, d);
+                }
+            }
+            surface2 = s;
+            if (w > 0 && h > 0 && d > 0) {
+                width2 = w;
+                height2 = h;
+                dpi2 = d;
+            }
+            if (old != null && old != s) old.release();
+            return displayId2;
+        } catch (Throwable t) {
+            lastError = "display 2: " + describe(t);
+            Log.w(TAG, lastError, t);
+            return -1;
+        }
+    }
+
+    @Override
+    public synchronized void close2() {
+        if (display2 != null) {
+            Log.i(TAG, "display 2 (" + displayId2 + ") released");
+            display2.release();
+            display2 = null;
+        }
+        displayId2 = -1;
+        if (surface2 != null) surface2.release();
+        surface2 = null;
+    }
+
+    @Override
+    public void touch2(MotionEvent event) {
+        int id = displayId2;
+        if (id >= 0) inject(event, id);
+        event.recycle();
+    }
+
+    @Override
+    public void key2(int keyCode) {
+        key(keyCode, displayId2);
+    }
+
+    @Override
     public void touch(MotionEvent event) {
         int id = displayId;
         if (id >= 0) inject(event, id);
@@ -632,7 +701,10 @@ public final class DisplayService extends IDisplayService.Stub {
 
     @Override
     public void key(int keyCode) {
-        int id = displayId;
+        key(keyCode, displayId);
+    }
+
+    private void key(int keyCode, int id) {
         if (id < 0) return;
         long now = SystemClock.uptimeMillis();
         for (int action : new int[]{KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
@@ -666,6 +738,7 @@ public final class DisplayService extends IDisplayService.Stub {
 
     @Override
     public synchronized void close() {
+        close2();
         if (phone != null) phone.releaseNow();
         if (carLock != null && carLock.isHeld()) carLock.release();
         if (display != null) {

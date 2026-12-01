@@ -69,4 +69,12 @@ interface IDisplayService {
     // AnyAuto, its screen dark unless a setting keeps it on), 0 = its own (the phone is left
     // alone), -1 = no display yet.
     int phoneGroup() = 15;
+
+    // The split view's second display: a narrow pane beside the first, with its own app. Same
+    // contract as show/launch/touch/key; close2() releases only this one (close() releases both).
+    int show2(in Surface surface, int width, int height, int dpi) = 16;
+    String launch2(in ComponentName component) = 17;
+    oneway void touch2(in MotionEvent event) = 18;
+    oneway void key2(int keyCode) = 19;
+    void close2() = 20;
 }

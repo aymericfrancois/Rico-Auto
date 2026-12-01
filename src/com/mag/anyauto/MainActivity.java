@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Insets;
@@ -38,7 +39,7 @@ public final class MainActivity extends Activity implements Shell.Listener {
     static final String UNKNOWNAUTO = "com.mag.unknownauto";
     static final String UNKNOWNAUTO_RELEASES = "https://github.com/GitMag/UnknownAuto/releases/latest";
     private static final int MENU_HELP = 1, MENU_INSTALL = 2, MENU_KEYBOARD = 3, MENU_FULL = 4, MENU_PHONE_ON = 5,
-            MENU_AUTO_UPDATE = 6, MENU_CHECK_UPDATE = 7, MENU_NAV_SIDE = 8, MENU_POINTER = 9, MENU_NAV_BUTTON = 10;
+            MENU_AUTO_UPDATE = 6, MENU_CHECK_UPDATE = 7, MENU_NAV_SIDE = 8, MENU_POINTER = 9, MENU_NAV_BUTTON = 10, MENU_SPLIT = 11, MENU_SPLIT_WIDTH = 12;
 
     private LinearLayout cards;
     private TextView section, sectionCount;
@@ -148,6 +149,8 @@ public final class MainActivity extends Activity implements Shell.Listener {
                 .setChecked(Prefs.keepPhoneOn(this));
         menu.add(0, MENU_KEYBOARD, 2, "Keyboard");
         menu.add(0, MENU_NAV_SIDE, 3, "Navigation bar side");
+        menu.add(0, MENU_SPLIT, 3, "Split view: second app");
+        menu.add(0, MENU_SPLIT_WIDTH, 3, "Split view: width of the second app");
         menu.add(0, MENU_NAV_BUTTON, 3, "Show/hide button in the car").setCheckable(true)
                 .setChecked(Prefs.navButton(this));
         menu.add(0, MENU_POINTER, 3, "Pointer buttons (knob)").setCheckable(true)
@@ -174,6 +177,43 @@ public final class MainActivity extends Activity implements Shell.Listener {
             item.setChecked(on);
             Prefs.setKeepPhoneOn(this, on);
             Mirror.settingsChanged();
+            return true;
+        }
+        if (item.getItemId() == MENU_SPLIT) {
+            java.util.List<Apps.App> apps = Apps.chosen(this);
+            String[] names = new String[apps.size() + 1];
+            names[0] = "None";
+            int sel = 0;
+            ComponentName cur = Prefs.splitApp(this);
+            for (int i = 0; i < apps.size(); i++) {
+                names[i + 1] = apps.get(i).label;
+                if (apps.get(i).component.equals(cur)) sel = i + 1;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Second app, in a narrow pane beside the first")
+                    .setSingleChoiceItems(names, sel, (d, which) -> {
+                        Prefs.setSplitApp(this, which == 0 ? null : apps.get(which - 1).component);
+                        Mirror.settingsChanged();
+                        d.dismiss();
+                    })
+                    .setNegativeButton("Close", null)
+                    .show();
+            return true;
+        }
+        if (item.getItemId() == MENU_SPLIT_WIDTH) {
+            int[] shares = {25, 33, 40, 50};
+            String[] names = {"25 %", "33 %", "40 %", "50 %"};
+            int sel = 1;
+            for (int i = 0; i < shares.length; i++) if (shares[i] == Prefs.splitShare(this)) sel = i;
+            new AlertDialog.Builder(this)
+                    .setTitle("Width of the second app")
+                    .setSingleChoiceItems(names, sel, (d, which) -> {
+                        Prefs.setSplitShare(this, shares[which]);
+                        Mirror.settingsChanged();
+                        d.dismiss();
+                    })
+                    .setNegativeButton("Close", null)
+                    .show();
             return true;
         }
         if (item.getItemId() == MENU_NAV_BUTTON) {
