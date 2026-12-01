@@ -49,6 +49,7 @@ final class AppsScreen extends Screen {
             @Override
             public void onStop(@NonNull LifecycleOwner owner) {
                 mirror.hold(false);
+                mirror.cancelPick();
             }
         });
     }
@@ -78,7 +79,7 @@ final class AppsScreen extends Screen {
                     .setTitle(a.label)
                     .setImage(icon, GridItem.IMAGE_TYPE_LARGE)
                     .setOnClickListener(() -> {
-                        Prefs.setLast(c, a.component);
+                        if (!mirror.pickingPane()) Prefs.setLast(c, a.component);
                         mirror.open(a.component);
                         getScreenManager().pop();
                     });

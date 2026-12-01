@@ -44,6 +44,11 @@ public final class Touch {
     private final Sink sink;
     private int width = 1, height = 1;
     private float slop = 10, cx, cy; // slop in px; centre of the visible area
+    // a drag that follows a tap starts at the tap: Android Auto gives no finger position for
+    // drags, but someone who taps a slider's thumb and drags next holds it there
+    private static final long DRAG_FROM_TAP_MS = 4000;
+    private float tapX, tapY;
+    private long tapTime;
     private int mode = IDLE;
     private int gen; // gesture number, so stale fling steps stop
     private long downTime;
@@ -84,6 +89,9 @@ public final class Touch {
             endNow();
             x = clampX(px);
             y = clampY(py);
+            tapX = x;
+            tapY = y;
+            tapTime = SystemClock.uptimeMillis();
             begin(TAP);
             h.postDelayed(end, TAP_MS);
         });
@@ -153,8 +161,14 @@ public final class Touch {
 
     private void startDrag(float dirX, float dirY) {
         endNow();
-        x = cx;
-        y = cy;
+        if (tapTime != 0 && SystemClock.uptimeMillis() - tapTime < DRAG_FROM_TAP_MS) {
+            x = tapX;
+            y = tapY;
+        } else {
+            x = cx;
+            y = cy;
+        }
+        tapTime = 0;
         begin(DRAG);
         float len = (float) Math.hypot(dirX, dirY);
         if (len > 0) moveBy(dirX / len * slop, dirY / len * slop);

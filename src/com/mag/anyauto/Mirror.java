@@ -154,6 +154,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private int displayId2 = -1;
     private int pushed2W, pushed2H, pushed2Dpi;
     private boolean pushed2On;
+    private volatile boolean pickPane;
     private volatile boolean pane2Active;      // the last tap was in the pane: scrolls and Back go there
     private final Rect navBar = new Rect(); // the car's navigation bar, or empty
     private int navSkip;                    // px at its top without buttons (under Android Auto's button)
@@ -177,7 +178,9 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private IDisplayService pushedTo; // the service the state below belongs to
     private boolean pushedOn;
     private static final int SPLIT_GAP_PX = 4; // black line between the two apps
-    private static final int PHONE_SHORT_DP = 560; // under the 600 dp of a tablet
+    private static final float PORTRAIT_ASPECT = 0.5f; // the portrait box: width / height
+    private static final int AA_BUTTON_DP = 64;       // the band under Android Auto's show/hide button
+    private static final int PORTRAIT_DP = 392;        // its width in dp: an ordinary phone
     private int pushedW, pushedH, pushedDpi;
     private boolean pushedKeep;
     private Boolean pushedKeyboard;   // keyboard on the display (true) or on the phone (false)
@@ -285,10 +288,25 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     /** Shows this app on the display (starting it there, or moving its task there). */
     public void open(ComponentName c) {
         io.post(() -> {
+            if (pickPane) { // the Split button asked for the second app
+                pickPane = false;
+                Prefs.setSplitApp(context, c.equals(app) ? null : c);
+                applyContent();
+                return;
+            }
             app = c;
             launched = null;
             relayout(); // a hidden navigation bar goes once an app is open
         });
+    }
+
+    /** True while the apps grid is choosing the second app (the Split button). */
+    public boolean pickingPane() {
+        return pickPane;
+    }
+
+    public void cancelPick() {
+        pickPane = false;
     }
 
     /** The car screen's handler for the navigation bar's Apps button and messages. */
@@ -596,11 +614,10 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private int appDpi() {
         int d = Math.round(dpi * Prefs.zoom(context) / 100f);
         ComponentName a = app;
-        // Android calls a screen a tablet from 600 dp on its short side: a higher density brings
-        // the short side under that, which is how an app gets its phone layout
-        if (a != null && Prefs.isPhoneLayout(context, a)) {
-            int shortPx = Math.min(content.width(), content.height());
-            if (shortPx > 0) d = Math.max(d, (int) Math.ceil(shortPx * 160f / PHONE_SHORT_DP));
+        // the portrait layout: a phone-shaped box at a phone's width in dp, so the app picks its
+        // phone layout, upright
+        if (a != null && Prefs.isPhoneLayout(context, a) && content.width() > 0) {
+            d = Math.round(content.width() * 160f / PORTRAIT_DP * Prefs.zoom(context) / 100f);
         }
         return Math.max(60, d);
     }
@@ -621,9 +638,8 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         if (a == null) return;
         boolean phone = !Prefs.isPhoneLayout(context, a);
         Prefs.setPhoneLayout(context, a, phone);
-        touch.area(content.width(), content.height(), appDpi(), null);
-        say(phone ? "Phone layout for this app" : "Tablet layout for this app", false);
-        sync();
+        say(phone ? "Portrait layout for this app" : "Tablet layout for this app", false);
+        applyContent(); // the app's box changes shape
     }
 
     /** For the preview's rail: zoom a step (+1 or -1), and the layout switch of the open app. */
@@ -670,8 +686,19 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
                     if (n != null) n.apps();
                 });
                 break;
-            case Compositor.NAV_KEYBOARD:
-                toggleKeyboard(r -> say(keyboardMessage(r), false));
+            case Compositor.NAV_SPLIT:
+                if (Prefs.splitApp(context) != null) {
+                    Prefs.setSplitApp(context, null);
+                    say("Split view off", false);
+                    applyContent();
+                } else {
+                    pickPane = true;
+                    say("Choose the second app", false);
+                    main.post(() -> {
+                        Nav n = nav;
+                        if (n != null) n.apps();
+                    });
+                }
                 break;
             case Compositor.NAV_CLOSE:
                 closeApp();
@@ -967,6 +994,14 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
                 r = new Rect(r.left + bw, r.top, r.right, r.bottom);
             }
         }
+        // Android Auto's show/hide button floats at the top right of the surface and cannot be
+        // moved: with the bar on the left (or hidden) it would sit on the app's own top-right
+        // buttons (YouTube's settings). Keep that band free, the app starts below it.
+        if (car && app != null && !(right && !bar.isEmpty()) && r.width() >= screenW * 0.5f
+                && Prefs.navButton(context)) {
+            int band = Math.round(AA_BUTTON_DP * dpi / 160f);
+            if (r.top < band && r.height() > band * 3) r = new Rect(r.left, r.top + (band - r.top), r.right, r.bottom);
+        }
         if (!bar.equals(navBar) || skip != navSkip || right != navRight) {
             navBar.set(bar);
             navSkip = skip;
@@ -987,6 +1022,12 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             Log.i(TAG, "pane " + (pane.isEmpty() ? "off" : pane.toShortString()));
             compositor.content2(pane);
             touch2.area(Math.max(1, pane.width()), Math.max(1, pane.height()), paneDpi(), null);
+        }
+        // the portrait layout (the nav bar's Portrait button): the app gets a phone-shaped box, centred
+        if (app != null && Prefs.isPhoneLayout(context, app) && r.width() > r.height() * PORTRAIT_ASPECT) {
+            int w = Math.round(r.height() * PORTRAIT_ASPECT);
+            int left = r.left + (r.width() - w) / 2;
+            r = new Rect(left, r.top, left + w, r.bottom);
         }
         compositor.nav(navBar, navSkip, navRight, launched != null);
         if (!r.equals(content)) {

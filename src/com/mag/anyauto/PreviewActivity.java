@@ -206,9 +206,9 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
         mid.addView(zoom, zp);
         LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(dp(72), dp(64));
         lp2.topMargin = dp(8);
-        mid.addView(railButton(R.drawable.ic_layout, "Layout", v -> {
+        mid.addView(railButton(R.drawable.ic_layout, "Portrait", v -> {
             mirror.layoutSwitch();
-            Toast.makeText(this, "Layout switched for this app", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Portrait / tablet layout switched", Toast.LENGTH_SHORT).show();
         }), lp2);
         sv.addView(mid, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         rail.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
