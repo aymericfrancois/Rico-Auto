@@ -140,6 +140,21 @@ public final class Prefs {
         if (g >= 0 && g != phoneGroup(c)) p(c).edit().putInt(PHONE_GROUP, g).apply();
     }
 
+    private static final String CAR_LOG = "car_log";
+    private static final int CAR_LOG_LINES = 12;
+
+    /** The car screen's sizes, newest last: what the car told, to size things for it. */
+    static String carLog(Context c) {
+        return p(c).getString(CAR_LOG, "");
+    }
+
+    static void addCarLog(Context c, String line) {
+        String[] old = carLog(c).isEmpty() ? new String[0] : carLog(c).split("\n");
+        StringBuilder sb = new StringBuilder();
+        for (int i = Math.max(0, old.length - (CAR_LOG_LINES - 1)); i < old.length; i++) sb.append(old[i]).append('\n');
+        p(c).edit().putString(CAR_LOG, sb.append(line).toString()).apply();
+    }
+
     /** The Home card "The phone's screen turns off in the car" was dismissed. */
     static boolean darkNoteHidden(Context c) {
         return p(c).getBoolean(DARK_NOTE_HIDDEN, false);

@@ -191,6 +191,9 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(72), dp(64));
         cp.topMargin = dp(8);
         mid.addView(card, cp);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(dp(72), dp(64));
+        sp.topMargin = dp(8);
+        mid.addView(railButton(R.drawable.ic_split, "Split", v -> mirror.splitSwap()), sp);
         LinearLayout zoom = new LinearLayout(this);
         zoom.setOrientation(LinearLayout.HORIZONTAL);
         zoom.addView(railButton(R.drawable.ic_zoom_out, "Zoom -", v -> zoomStep(-1)), new LinearLayout.LayoutParams(dp(40), dp(64)));

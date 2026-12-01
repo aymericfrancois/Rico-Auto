@@ -39,7 +39,7 @@ public final class MainActivity extends Activity implements Shell.Listener {
     static final String UNKNOWNAUTO = "com.mag.unknownauto";
     static final String UNKNOWNAUTO_RELEASES = "https://github.com/GitMag/UnknownAuto/releases/latest";
     private static final int MENU_HELP = 1, MENU_INSTALL = 2, MENU_KEYBOARD = 3, MENU_FULL = 4, MENU_PHONE_ON = 5,
-            MENU_AUTO_UPDATE = 6, MENU_CHECK_UPDATE = 7, MENU_NAV_SIDE = 8, MENU_POINTER = 9, MENU_NAV_BUTTON = 10, MENU_SPLIT = 11, MENU_SPLIT_WIDTH = 12;
+            MENU_AUTO_UPDATE = 6, MENU_CHECK_UPDATE = 7, MENU_NAV_SIDE = 8, MENU_POINTER = 9, MENU_NAV_BUTTON = 10, MENU_SPLIT = 11, MENU_SPLIT_WIDTH = 12, MENU_CAR_LOG = 13;
 
     private LinearLayout cards;
     private TextView section, sectionCount;
@@ -158,6 +158,7 @@ public final class MainActivity extends Activity implements Shell.Listener {
         menu.add(0, MENU_AUTO_UPDATE, 4, "Check for updates automatically").setCheckable(true)
                 .setChecked(Prefs.autoUpdate(this));
         menu.add(0, MENU_CHECK_UPDATE, 5, "Check for updates now");
+        menu.add(0, MENU_CAR_LOG, 6, "Car screen log");
         menu.add(0, MENU_HELP, 6, "Help");
         menu.add(0, MENU_INSTALL, 7, "Install for the car");
         return true;
@@ -277,6 +278,21 @@ public final class MainActivity extends Activity implements Shell.Listener {
                         Prefs.setNavRight(this, which == 1);
                         Mirror.settingsChanged();
                         d.dismiss();
+                    })
+                    .setNegativeButton("Close", null)
+                    .show();
+            return true;
+        }
+        if (item.getItemId() == MENU_CAR_LOG) {
+            String log = Prefs.carLog(this);
+            if (log.isEmpty()) log = "Nothing yet: it fills in once the car has shown Rico Auto.";
+            final String text = log;
+            new AlertDialog.Builder(this)
+                    .setTitle("Car screen log")
+                    .setMessage(text)
+                    .setPositiveButton("Share", (d, w) -> {
+                        Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
+                        startActivity(Intent.createChooser(i, "Share"));
                     })
                     .setNegativeButton("Close", null)
                     .show();

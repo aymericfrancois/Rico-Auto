@@ -155,6 +155,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private int pushed2W, pushed2H, pushed2Dpi;
     private boolean pushed2On;
     private volatile boolean pickPane;
+    private String carLogKey = "";
     private long lastBack;
     private int backCount;
     private static final long BACK_SPAM_MS = 900;
@@ -700,7 +701,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         if (car && pushedKeep) call(s -> s.keepRunning(true));
         switch (button) {
             case Compositor.NAV_BACK:
-                call(s -> s.key(KeyEvent.KEYCODE_BACK));
+                back(); // the last-touched pane, and the apps after three in a row or when the app quits
                 break;
             case Compositor.NAV_APPS:
                 main.post(() -> {
@@ -709,16 +710,8 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
                 });
                 break;
             case Compositor.NAV_SPLIT:
-                ComponentName second = Prefs.splitApp(context);
-                if (second != null && app != null) {
-                    // swap the two apps: the big one goes to the narrow pane and the other way
-                    ComponentName first = app;
-                    Prefs.setSplitApp(context, first);
-                    app = second;
-                    launched = null;
-                    launched2 = null;
-                    say("Swapped", false);
-                    relayout();
+                if (Prefs.splitApp(context) != null && app != null) {
+                    swapPanes();
                 } else {
                     pickPane = true;
                     say("Choose the second app", false);
@@ -898,6 +891,26 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         });
         // the app may have quit on that Back: an empty display is black, so show the apps then
         io.postDelayed(this::checkAppGone, 700);
+    }
+
+    /** Swaps the two apps: the big one goes to the narrow pane and the other way (worker thread). */
+    private void swapPanes() {
+        ComponentName second = Prefs.splitApp(context);
+        if (second == null || app == null) return;
+        Prefs.setSplitApp(context, app);
+        app = second;
+        launched = null;
+        launched2 = null;
+        say("Swapped", false);
+        relayout();
+    }
+
+    /** The preview's Split button: swaps the two apps, if a second one is set. */
+    void splitSwap() {
+        io.post(() -> {
+            if (Prefs.splitApp(context) != null && app != null) swapPanes();
+            else say("Choose the second app in the menu: Split view", false);
+        });
     }
 
     private void checkAppGone() {
