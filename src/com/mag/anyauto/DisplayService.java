@@ -632,6 +632,31 @@ public final class DisplayService extends IDisplayService.Stub {
         }
     }
 
+    /** True while a task is on the display (an app that quits on Back leaves it empty and black). */
+    @Override
+    public synchronized boolean hasApp() {
+        if (display == null) return true; // unknown: leave things alone
+        try {
+            Object atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+            for (Method m : atm.getClass().getMethods()) {
+                if (!m.getName().equals("getTasks")) continue;
+                Class<?>[] p = m.getParameterTypes();
+                Object[] a = new Object[p.length];
+                for (int i = 0; i < p.length; i++) {
+                    if (p[i] == int.class) a[i] = i == 0 ? 100 : displayId;
+                    else if (p[i] == boolean.class) a[i] = false;
+                }
+                List<?> tasks = (List<?>) m.invoke(atm, a);
+                java.lang.reflect.Field onDisplay = android.app.TaskInfo.class.getField("displayId");
+                for (Object t : tasks) if (onDisplay.getInt((android.app.TaskInfo) t) == displayId) return true;
+                return false;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "hasApp: " + describe(t));
+        }
+        return true;
+    }
+
     @Override
     public synchronized int phoneGroup() {
         return display == null ? -1 : ownGroup ? 0 : 1;

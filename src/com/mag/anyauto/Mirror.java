@@ -182,6 +182,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private boolean pushedOn;
     private static final int SPLIT_GAP_PX = 4; // black line between the two apps
     private static final float PORTRAIT_ASPECT = 0.5f; // the portrait box: width / height
+    private static final double RENDER_MAX_PIXELS = 6_000_000;
     private static final int AA_BUTTON_DP = 64;       // the band under Android Auto's show/hide button
     private static final int PORTRAIT_DP = 392;        // its width in dp: an ordinary phone
     private int pushedW, pushedH, pushedDpi;
@@ -631,11 +632,16 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
      * their widgets from the phone's density and not the display's) and the compositor scales it
      * down into the box: the display is this many times the box.
      */
-    private float renderK(int boxW) {
+    private float renderK(Rect box) {
         ComponentName a = app;
-        if (a == null || boxW <= 0 || !Prefs.isPhoneLayout(context, a)) return 1f;
+        if (a == null || box.isEmpty()) return 1f;
         int phone = Math.max(160, context.getResources().getDisplayMetrics().densityDpi);
-        return Math.max(1f, phone * (float) PORTRAIT_DP / (160f * boxW));
+        // the density the app is laid out at before the zoom: the portrait box's, else the car's
+        float base = Prefs.isPhoneLayout(context, a) ? box.width() * 160f / PORTRAIT_DP : dpi;
+        float k = phone / Math.max(1f, base);
+        // not past what the GPU draws comfortably
+        k = Math.min(k, (float) Math.sqrt(RENDER_MAX_PIXELS / ((double) box.width() * box.height())));
+        return k < 1.1f ? 1f : k;
     }
 
     /** The pane's density: the car's, times the zoom; narrow, so it is a phone layout anyway. */
@@ -890,6 +896,25 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             if (pane2Active && !content2.isEmpty()) call(s -> s.key2(KeyEvent.KEYCODE_BACK));
             else call(s -> s.key(KeyEvent.KEYCODE_BACK));
         });
+        // the app may have quit on that Back: an empty display is black, so show the apps then
+        io.postDelayed(this::checkAppGone, 700);
+    }
+
+    private void checkAppGone() {
+        if (app == null || launched == null || pane2Active) return;
+        boolean[] has = {true};
+        call(s -> has[0] = s.hasApp());
+        if (has[0]) return;
+        Log.i(TAG, "the app quit: apps");
+        app = null;
+        launched = null;
+        Prefs.clearLast(context);
+        relayout();
+        main.post(() -> {
+            listener.onMirrorChanged();
+            Nav n = nav;
+            if (n != null) n.apps();
+        });
     }
 
     /** Closes the display and stops the worker. */
@@ -1073,7 +1098,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             r = new Rect(left, r.top, left + w, r.bottom);
         }
         compositor.nav(navBar, navSkip, navRight, launched != null);
-        float k = renderK(r.width());
+        float k = renderK(r);
         if (!r.equals(content) || k != renderScale) {
             content.set(r);
             renderScale = k;

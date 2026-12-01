@@ -77,4 +77,5 @@ interface IDisplayService {
     oneway void touch2(in MotionEvent event) = 18;
     oneway void key2(int keyCode) = 19;
     void close2() = 20;
+    boolean hasApp() = 21;
 }
