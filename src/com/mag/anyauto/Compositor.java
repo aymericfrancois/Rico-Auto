@@ -160,15 +160,10 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
     private final Rect highlight = new Rect();
     private static final int HIGHLIGHT = 0xFF3D8BFF;
     private static final float HIGHLIGHT_DP = 3;
-    // the dock: its band at the top (a handle; a tap there opens it) and its panel of apps
-    private final Rect band = new Rect();
-    private int bandTex;
-    private boolean bandReady;
-    private final Rect dock = new Rect();
-    private int dockTex;
-    private boolean dockReady;
-    // the dock's sizes, dp: one slot per app (icon and label), padding round them
-    static final float DOCK_ICON_DP = 48, DOCK_SLOT_W_DP = 84, DOCK_SLOT_H_DP = 80, DOCK_PAD_DP = 10, DOCK_TOP_DP = 8;
+    // the bar's dock: Back, Options, the recent apps (icons, labels), All apps; null: the options
+    private Bitmap[] dockIcons;
+    private String[] dockLabels;
+    static final int DOCK_BACK = 0, DOCK_OPTIONS = 1, DOCK_FIRST_APP = 2;
 
     Compositor(Context context) {
         this.context = context;
@@ -208,47 +203,17 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
         });
     }
 
-    /** The dock's band at the top of the apps (empty: none): a handle shows that a tap there opens the dock. */
-    void band(Rect r) {
-        Rect copy = new Rect(r);
-        gl.post(() -> {
-            if (copy.equals(band) && (bandReady || copy.isEmpty())) return;
-            band.set(copy);
-            renderBand();
-            draw();
-        });
-    }
-
     /**
-     * The dock's panel at this rect, laid out by {@link #dockSlot}: an icon and a label per slot
-     * (an icon null is the apps grid's glyph). Null icons array: no dock.
+     * The bar shows the dock (Back, Options, these apps, All apps) instead of its options; null
+     * icons: the options again.
      */
-    void dock(Rect panel, android.graphics.Bitmap[] icons, String[] labels) {
-        Rect copy = panel == null ? new Rect() : new Rect(panel);
+    void navDock(Bitmap[] icons, String[] labels) {
         gl.post(() -> {
-            dock.set(copy);
-            renderDock(icons, labels);
+            dockIcons = icons;
+            dockLabels = labels;
+            renderNav();
             draw();
         });
-    }
-
-    /** The dock's panel for n slots, centred at the top of the area. */
-    static Rect dockPanel(Rect area, int n, int dpi) {
-        float s = dpi / 160f;
-        float pad = DOCK_PAD_DP * s;
-        float slot = Math.min(DOCK_SLOT_W_DP * s, (area.width() - 2 * pad) / Math.max(1, n));
-        int w = Math.round(n * slot + 2 * pad), h = Math.round(DOCK_SLOT_H_DP * s + 2 * pad);
-        int left = area.left + (area.width() - w) / 2, top = area.top + Math.round(DOCK_TOP_DP * s);
-        return new Rect(left, top, left + w, top + h);
-    }
-
-    /** The dock's slot under this point, or -1. */
-    static int dockSlot(Rect panel, int n, int dpi, float x, float y) {
-        if (!panel.contains((int) x, (int) y) || n <= 0) return -1;
-        float pad = DOCK_PAD_DP * dpi / 160f;
-        float slot = (panel.width() - 2 * pad) / n;
-        int i = (int) Math.floor((x - panel.left - pad) / slot);
-        return Math.max(0, Math.min(n - 1, i));
     }
 
     /** Draws into this screen surface from now on (waits until done). */
@@ -457,8 +422,6 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
         navTex = texture2D();
         cursorTex = texture2D();
         cursorDownTex = texture2D();
-        bandTex = texture2D();
-        dockTex = texture2D();
 
         texIn = new SurfaceTexture(texture);
         texIn.setDefaultBufferSize(1, 1);
@@ -521,10 +484,6 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
             GLES20.glViewport(content2.left, surfaceH - content2.bottom, content2.width(), content2.height());
             quadWith(program, aPos, aTex, uTexM, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture2Ext, texM2);
         }
-        if (!band.isEmpty() && bandReady) {
-            GLES20.glViewport(band.left, surfaceH - band.bottom, band.width(), band.height());
-            quadWith(program2, aPos2, aTex2, uTexM2, GLES20.GL_TEXTURE_2D, bandTex, FLIP_Y);
-        }
         if (!highlight.isEmpty()) {
             // four strips just inside the pane, cleared in the outline's colour
             int t = Math.max(2, Math.round(HIGHLIGHT_DP * dpi / 160f));
@@ -547,13 +506,6 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
         if (!nav.isEmpty() && navReady) {
             GLES20.glViewport(nav.left, surfaceH - nav.bottom, nav.width(), nav.height());
             quadWith(program2, aPos2, aTex2, uTexM2, GLES20.GL_TEXTURE_2D, navTex, FLIP_Y);
-        }
-        if (!dock.isEmpty() && dockReady) {
-            GLES20.glViewport(dock.left, surfaceH - dock.bottom, dock.width(), dock.height());
-            GLES20.glEnable(GLES20.GL_BLEND);
-            GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
-            quadWith(program2, aPos2, aTex2, uTexM2, GLES20.GL_TEXTURE_2D, dockTex, FLIP_Y);
-            GLES20.glDisable(GLES20.GL_BLEND);
         }
         if (cursorShown && cursorDpi > 0) {
             // centred on the point; Android bitmaps are premultiplied
@@ -678,24 +630,60 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
         else cv.drawRect(w - hair, 0, w, h, line);
         Paint press = new Paint(Paint.ANTI_ALIAS_FLAG);
         press.setColor(0x33FFFFFF);
+        boolean dock = dockIcons != null;
+        int appGlyph = Math.round(Math.min(36 * s, slot * 0.55f));
+        Paint bmp = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
         for (int i = 0; i < NAV_ICONS.length; i++) {
-            boolean on = navAppOpen || i == NAV_APPS;
+            int res = 0;
+            Bitmap icon = null;
+            String text;
+            boolean on;
+            if (!dock) {
+                on = navAppOpen || i == NAV_APPS;
+                res = i == NAV_HIDE && navRight ? NAV_HIDE_RIGHT : NAV_ICONS[i];
+                text = NAV_LABELS[i];
+            } else if (i == DOCK_BACK) {
+                on = navAppOpen;
+                res = R.drawable.ic_back;
+                text = "Back";
+            } else if (i == DOCK_OPTIONS) {
+                on = true;
+                res = R.drawable.ic_nav_bar;
+                text = "Options";
+            } else if (i == NAV_ICONS.length - 1) {
+                on = true;
+                res = R.drawable.ic_apps;
+                text = "All apps";
+            } else {
+                int k = i - DOCK_FIRST_APP;
+                if (k >= dockIcons.length) continue; // an empty slot
+                on = true;
+                icon = dockIcons[k];
+                if (icon == null) res = R.drawable.ic_apps;
+                text = dockLabels != null && k < dockLabels.length ? dockLabels[k] : "";
+            }
             int fg = on ? 0xFFFFFFFF : 0x55FFFFFF;
             float top = navSkip + pad + i * slot;
             if (i == navPressed && on) {
                 float in = 6 * s;
                 cv.drawRoundRect(in, top + in / 2, w - in, top + slot - in / 2, 12 * s, 12 * s, press);
             }
-            float block = glyph + (labels ? labelGap + labelH : 0);
+            int g = icon != null ? appGlyph : glyph;
+            float block = g + (labels ? labelGap + labelH : 0);
             float y = top + (slot - block) / 2f;
-            Drawable d = context.getDrawable(i == NAV_HIDE && navRight ? NAV_HIDE_RIGHT : NAV_ICONS[i]).mutate();
-            d.setTint(fg);
-            int gx = (w - glyph) / 2;
-            d.setBounds(gx, Math.round(y), gx + glyph, Math.round(y) + glyph);
-            d.draw(cv);
+            int gx = (w - g) / 2;
+            if (icon != null) {
+                cv.drawBitmap(icon, null, new Rect(gx, Math.round(y), gx + g, Math.round(y) + g), bmp);
+            } else {
+                Drawable d = context.getDrawable(res).mutate();
+                d.setTint(fg);
+                d.setBounds(gx, Math.round(y), gx + g, Math.round(y) + g);
+                d.draw(cv);
+            }
             if (labels) {
                 label.setColor(on ? 0xCCFFFFFF : 0x55FFFFFF);
-                cv.drawText(NAV_LABELS[i], w / 2f, y + glyph + labelGap - fm.ascent, label);
+                String t = String.valueOf(TextUtils.ellipsize(text, label, w - 6 * s, TextUtils.TruncateAt.END));
+                cv.drawText(t, w / 2f, y + g + labelGap - fm.ascent, label);
             }
         }
 
@@ -704,74 +692,6 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0);
         b.recycle();
         navReady = true;
-    }
-
-    /** The dock's band: black, with a short pill in the middle (a handle). */
-    private void renderBand() {
-        bandReady = false;
-        if (band.isEmpty()) return;
-        int w = band.width(), h = band.height();
-        float s = dpi / 160f;
-        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas cv = new Canvas(b);
-        cv.drawColor(Color.BLACK);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(0x80FFFFFF);
-        float pw = 56 * s, ph = 5 * s, cy = h - Math.min(h / 2f, 14 * s);
-        cv.drawRoundRect(w / 2f - pw / 2, cy - ph / 2, w / 2f + pw / 2, cy + ph / 2, ph / 2, ph / 2, p);
-        makeCurrent(window != EGL14.EGL_NO_SURFACE ? window : pbuffer);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bandTex);
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0);
-        b.recycle();
-        bandReady = true;
-    }
-
-    /** The dock's panel: a dark rounded box, an icon and a label per slot. */
-    private void renderDock(Bitmap[] icons, String[] labels) {
-        dockReady = false;
-        if (dock.isEmpty() || icons == null) return;
-        int w = dock.width(), h = dock.height(), n = icons.length;
-        float s = dpi / 160f, pad = DOCK_PAD_DP * s, slot = (w - 2 * pad) / Math.max(1, n);
-        int icon = Math.round(Math.min(DOCK_ICON_DP * s, slot * 0.7f));
-        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas cv = new Canvas(b);
-        Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
-        bg.setColor(0xF0202124);
-        cv.drawRoundRect(0, 0, w, h, 20 * s, 20 * s, bg);
-        Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
-        edge.setStyle(Paint.Style.STROKE);
-        edge.setStrokeWidth(Math.max(1, s));
-        edge.setColor(0x40FFFFFF);
-        cv.drawRoundRect(0.5f * s, 0.5f * s, w - 0.5f * s, h - 0.5f * s, 20 * s, 20 * s, edge);
-        TextPaint label = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
-        label.setTextSize(12 * s);
-        label.setColor(0xDDFFFFFF);
-        label.setTextAlign(Paint.Align.CENTER);
-        Paint.FontMetrics fm = label.getFontMetrics();
-        float gap = 6 * s, labelH = fm.descent - fm.ascent;
-        float block = icon + gap + labelH, y = (h - block) / 2f;
-        Paint bmp = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
-        for (int i = 0; i < n; i++) {
-            float cx = pad + (i + 0.5f) * slot;
-            Rect dst = new Rect(Math.round(cx - icon / 2f), Math.round(y), Math.round(cx + icon / 2f), Math.round(y) + icon);
-            if (icons[i] != null) {
-                cv.drawBitmap(icons[i], null, dst, bmp);
-            } else {
-                Drawable d = context.getDrawable(R.drawable.ic_apps).mutate();
-                d.setTint(0xFFFFFFFF);
-                int in = icon / 6;
-                d.setBounds(dst.left + in, dst.top + in, dst.right - in, dst.bottom - in);
-                d.draw(cv);
-            }
-            String t = labels != null && i < labels.length && labels[i] != null ? labels[i] : "";
-            t = String.valueOf(TextUtils.ellipsize(t, label, slot - 6 * s, TextUtils.TruncateAt.END));
-            cv.drawText(t, cx, y + icon + gap - fm.ascent, label);
-        }
-        makeCurrent(window != EGL14.EGL_NO_SURFACE ? window : pbuffer);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, dockTex);
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0);
-        b.recycle();
-        dockReady = true;
     }
 
     /**

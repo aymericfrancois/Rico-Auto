@@ -163,14 +163,10 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private static final int BACK_SPAM_COUNT = 3;
     // the selected pane's blue outline shows this long
     private static final long HIGHLIGHT_MS = 2500;
-    // the dock: its band at the top of the apps, up to DOCK_APPS recent apps, gone after DOCK_MS
-    private static final int DOCK_BAND_DP = 28;
-    private static final int DOCK_APPS = 4;
-    private static final long DOCK_MS = 5000;
-    private final Rect dockBand = new Rect();
-    private final Rect dockPanel = new Rect();
-    private ComponentName[] dockApps;  // null: no dock; an entry null is "All apps"
-    private final Runnable hideDock = () -> showDock(false);
+    // the bar's dock (its Apps button): Back, Options, the recent apps, All apps instead of the options
+    private boolean navDock;
+    private ComponentName[] navDockApps = new ComponentName[0];
+    private String navDockKey = "";
     private final Runnable unflash = this::unflash;
     private volatile boolean pane2Active;      // the last tap was in the pane: scrolls and Back go there
     private final Rect navBar = new Rect(); // the car's navigation bar, or empty
@@ -369,7 +365,6 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             setApp(c);
             pane2Active = false;
         }
-        showDock(false);
         relayout(); // a hidden navigation bar goes once an app is open
         flash();
         main.post(listener::onMirrorChanged);
@@ -432,20 +427,6 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
 
     /** A tap at a point of the screen surface: the navigation bar's, or the app's (worker thread). */
     private void tap(float x, float y) {
-        if (dockApps != null) { // the dock is open: a tap picks from it, or closes it
-            int i = Compositor.dockSlot(dockPanel, dockApps.length, dpi, x, y);
-            ComponentName[] apps = dockApps;
-            showDock(false);
-            if (i >= 0) {
-                if (apps[i] == null) pickFor(0, null);
-                else openIn(apps[i], 0);
-            }
-            return;
-        }
-        if (dockBand.contains((int) x, (int) y)) {
-            showDock(true);
-            return;
-        }
         if (navBar.contains((int) x, (int) y)) navTap(Compositor.navButton(navBar, navSkip, dpi, y));
         else if (content2.contains((int) x, (int) y)) {
             select(true);
@@ -464,54 +445,62 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     }
 
     /**
-     * The dock (worker thread): the recent apps that aren't on the screen, and the apps grid, in a
-     * panel over the top of the apps. Goes by itself after DOCK_MS.
+     * The bar's dock (worker thread): the recent apps that aren't on the screen, as the bar's
+     * buttons between Options and All apps. Rendered again only when the list changes.
      */
-    private void showDock(boolean on) {
-        io.removeCallbacks(hideDock);
-        if (!on || screen == null) {
-            if (dockApps != null) {
-                dockApps = null;
-                dockPanel.setEmpty();
-                compositor.dock(null, null, null);
+    private void refreshDock() {
+        if (!navDock) {
+            if (!navDockKey.isEmpty()) {
+                navDockKey = "";
+                navDockApps = new ComponentName[0];
+                compositor.navDock(null, null);
             }
             return;
         }
-        ComponentName other = Prefs.splitOn(context) ? Prefs.splitApp(context) : null;
+        ComponentName other = content2.isEmpty() ? null : app2;
         java.util.List<ComponentName> list = new java.util.ArrayList<>();
         java.util.Set<String> chosen = Prefs.carApps(context);
+        int max = Compositor.navCount() - Compositor.DOCK_FIRST_APP - 1;
         for (ComponentName c : Prefs.recent(context)) {
-            if (list.size() >= DOCK_APPS) break;
+            if (list.size() >= max) break;
             if (c.equals(app) || c.equals(other) || !chosen.contains(c.flattenToString())) continue;
             list.add(c);
         }
-        list.add(null); // the apps grid
+        String key = "dock " + list;
+        if (key.equals(navDockKey)) return;
+        navDockKey = key;
         int n = list.size();
-        Rect area = new Rect(content);
-        if (!content2.isEmpty()) area.union(content2);
-        if (!dockBand.isEmpty()) area.union(dockBand);
-        Rect panel = Compositor.dockPanel(area, n, dpi);
         android.graphics.Bitmap[] icons = new android.graphics.Bitmap[n];
         String[] labels = new String[n];
         PackageManager pm = context.getPackageManager();
-        int px = Math.round(Compositor.DOCK_ICON_DP * dpi / 160f);
+        int px = Math.max(16, Math.round(40 * dpi / 160f));
         for (int i = 0; i < n; i++) {
             ComponentName c = list.get(i);
-            if (c == null) {
-                labels[i] = "All apps";
-                continue;
-            }
             labels[i] = label(c);
             try {
-                icons[i] = Apps.bitmap(pm.getActivityIcon(c), Math.max(16, px));
+                icons[i] = Apps.bitmap(pm.getActivityIcon(c), px);
             } catch (PackageManager.NameNotFoundException e) {
                 icons[i] = null;
             }
         }
-        dockApps = list.toArray(new ComponentName[0]);
-        dockPanel.set(panel);
-        compositor.dock(panel, icons, labels);
-        io.postDelayed(hideDock, DOCK_MS);
+        navDockApps = list.toArray(new ComponentName[0]);
+        compositor.navDock(icons, labels);
+    }
+
+    /** A button of the bar's dock (worker thread): Back, Options, an app, All apps. */
+    private void dockTap(int button) {
+        if (button == Compositor.DOCK_BACK) {
+            flash();
+            backNow();
+        } else if (button == Compositor.DOCK_OPTIONS) {
+            navDock = false;
+            refreshDock();
+        } else if (button == Compositor.navCount() - 1) {
+            pickFor(0, null); // the apps grid, for the selected pane
+        } else {
+            int k = button - Compositor.DOCK_FIRST_APP;
+            if (k >= 0 && k < navDockApps.length) openIn(navDockApps[k], 0);
+        }
     }
 
     /**
@@ -646,7 +635,6 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         Rect r = new Rect(content);
         if (!navBar.isEmpty()) r.union(navBar);
         if (!content2.isEmpty()) r.union(content2);
-        if (!dockBand.isEmpty()) r.union(dockBand);
         int in = Math.round(POINTER_INSET_DP * dpi / 160f);
         if (r.width() > 4 * in && r.height() > 4 * in) {
             r.inset(r.left <= 0 ? in : 0, r.top <= 0 ? in : 0);
@@ -890,21 +878,25 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private void navTap(int button) {
         if (button < 0) return;
         boolean open = launched != null;
+        if (navDock) {
+            if (button == Compositor.DOCK_BACK && !open) return;
+            compositor.navPressed(button);
+            if (car && pushedKeep) call(s -> s.keepRunning(true));
+            dockTap(button);
+            return;
+        }
         if (!open && button != Compositor.NAV_APPS) return;
         compositor.navPressed(button);
         // like a finger on the app: wakes the phone again if the user had put it to sleep
         if (car && pushedKeep) call(s -> s.keepRunning(true));
-        showDock(false);
         if (button != Compositor.NAV_SPLIT && button != Compositor.NAV_HIDE) flash(); // what the button acts on
         switch (button) {
             case Compositor.NAV_BACK:
                 back(); // the last-touched pane, and the apps after three in a row or when the app quits
                 break;
-            case Compositor.NAV_APPS:
-                main.post(() -> {
-                    Nav n = nav;
-                    if (n != null) n.apps();
-                });
+            case Compositor.NAV_APPS: // the bar shows the dock instead of its options
+                navDock = true;
+                refreshDock();
                 break;
             case Compositor.NAV_SPLIT:
                 splitStep();
@@ -1330,24 +1322,13 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
                 r = new Rect(r.left + bw, r.top, r.right, r.bottom);
             }
         }
-        // The dock's band at the top of the apps: a tap there opens the dock. Android Auto's
-        // show/hide button floats at the top right of the surface and cannot be moved: with the bar
-        // on the left (or hidden) it would sit on the app's own top-right buttons (YouTube's
-        // settings), so the band is at least as tall as that button, and the app starts below it.
-        Rect dband = new Rect();
-        if (car && app != null && r.width() >= screenW * 0.5f) {
-            boolean aaOver = !(right && !bar.isEmpty()) && Prefs.navButton(context);
-            int want = aaOver ? Math.round(AA_BUTTON_DP * dpi / 160f) : 0;
-            int bottom = Math.max(want, r.top + Math.round(DOCK_BAND_DP * dpi / 160f));
-            if (r.height() > (bottom - r.top) * 3) {
-                dband.set(r.left, r.top, r.right, bottom);
-                r = new Rect(r.left, bottom, r.right, r.bottom);
-            }
-        }
-        if (!dband.equals(dockBand)) {
-            dockBand.set(dband);
-            compositor.band(dockBand);
-            showDock(false);
+        // Android Auto's show/hide button floats at the top right of the surface and cannot be
+        // moved: with the bar on the left (or hidden) it would sit on the app's own top-right
+        // buttons (YouTube's settings). Keep that band free, the app starts below it.
+        if (car && app != null && !(right && !bar.isEmpty()) && r.width() >= screenW * 0.5f
+                && Prefs.navButton(context)) {
+            int band = Math.round(AA_BUTTON_DP * dpi / 160f);
+            if (r.top < band && r.height() > band * 3) r = new Rect(r.left, r.top + (band - r.top), r.right, r.bottom);
         }
         if (!bar.equals(navBar) || skip != navSkip || right != navRight) {
             navBar.set(bar);
@@ -1372,7 +1353,6 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             Log.i(TAG, "pane " + (pane.isEmpty() ? "off" : pane.toShortString()));
             compositor.content2(pane, pane2Scale);
             if (pane.isEmpty()) pane2Active = false;
-            showDock(false);
             unflash(); // the outline was for the old layout
             touch2.area(Math.max(1, pane.width()), Math.max(1, pane.height()), paneDpi(), null);
         }
@@ -1392,6 +1372,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             touch.area(content.width(), content.height(), appDpi(), null);
         }
         if (px >= 0) showPointer(pointerShown); // still inside the app and the bar
+        refreshDock(); // the apps on the screen aren't in it
         carLog();
         sync();
     }
