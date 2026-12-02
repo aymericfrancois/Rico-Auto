@@ -868,6 +868,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         else touch.area(content.width(), content.height(), appDpi(), null);
         say("Zoom " + now + " %" + who, false);
         sync(); // the display is laid out again at the new density
+        carLog();
     }
 
     private void navTap(int button) {
@@ -1375,6 +1376,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             touch.area(content.width(), content.height(), appDpi(), null);
         }
         if (px >= 0) showPointer(pointerShown); // still inside the app and the bar
+        carLog();
         sync();
     }
 
@@ -1559,6 +1561,35 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
 
     private static final String WAZE = "com.waze";
     private boolean wazeChecked; // this drive wrote Waze's diagnostic
+    private String carLogLast = "";
+
+    /**
+     * The car screen log (phone: menu, Car screen log): the screen, the apps' boxes and the
+     * densities they are laid out at, each time they change. Enough to size things without adb.
+     */
+    private void carLog() {
+        if (!car || screenW <= 0) return;
+        int phone = context.getResources().getDisplayMetrics().densityDpi;
+        StringBuilder sb = new StringBuilder();
+        sb.append("car ").append(screenW).append('x').append(screenH).append('@').append(dpi)
+                .append(" phone@").append(phone);
+        if (app != null) {
+            sb.append(" | big ").append(content.width()).append('x').append(content.height())
+                    .append(" dpi ").append(appDpi()).append(" k ").append(String.format(java.util.Locale.ROOT, "%.2f", renderScale))
+                    .append(" zoom ").append(Prefs.zoom(context)).append('%');
+        }
+        if (!content2.isEmpty()) {
+            sb.append(" | pane ").append(content2.width()).append('x').append(content2.height())
+                    .append(" dpi ").append(paneDpi()).append(" (").append(Math.round(content2.width() * 160f / Math.max(1, paneDpi())))
+                    .append(" dp wide) k ").append(String.format(java.util.Locale.ROOT, "%.2f", pane2Scale))
+                    .append(" zoom ").append(Prefs.paneZoom(context)).append('%');
+        }
+        String line = sb.toString();
+        if (line.equals(carLogLast)) return;
+        carLogLast = line;
+        Prefs.addCarLog(context, new java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT)
+                .format(new java.util.Date()) + " " + line);
+    }
 
     /**
      * Waze shows only its turn-by-turn list while it believes Android Auto runs it. Once per drive,
