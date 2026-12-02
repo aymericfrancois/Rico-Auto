@@ -34,6 +34,7 @@ import os
 import re
 import shutil
 import sys
+import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -126,8 +127,15 @@ class Repo:
     def _fetch(self, group, rel):
         for base in self._bases(group):
             try:
-                with urllib.request.urlopen(base + rel, timeout=60) as r:
-                    return r.read()
+                for attempt in range(6):
+                    try:
+                        with urllib.request.urlopen(base + rel, timeout=60) as r:
+                            return r.read()
+                    except urllib.error.HTTPError as e:
+                        # 429: the repository (or a proxy) asks to slow down
+                        if e.code != 429 or attempt == 5:
+                            raise
+                        time.sleep(2 * (attempt + 1))
             except urllib.error.HTTPError as e:
                 if e.code not in (403, 404):
                     raise

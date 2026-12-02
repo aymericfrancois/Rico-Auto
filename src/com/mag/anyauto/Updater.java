@@ -37,8 +37,8 @@ import java.net.URL;
  */
 final class Updater {
     private static final String TAG = "AnyAuto";
-    static final String RELEASES_API = "https://api.github.com/repos/GitMag/AnyAuto/releases/latest";
-    static final String RELEASES_PAGE = "https://github.com/GitMag/AnyAuto/releases/latest";
+    static final String RELEASES_API = "https://api.github.com/repos/aymericfrancois/Rico-Auto/releases/latest";
+    static final String RELEASES_PAGE = "https://github.com/aymericfrancois/Rico-Auto/releases/latest";
     private static final long MIN_INTERVAL_MS = 60 * 60 * 1000L;
     private static final String DIR = "update";
 

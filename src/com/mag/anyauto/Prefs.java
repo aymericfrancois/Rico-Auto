@@ -31,6 +31,8 @@ public final class Prefs {
     private static final String NAV_BUTTON = "nav_button";
     private static final String PHONE_APPS = "phone_layout_apps";
     public static final int ZOOM_MIN = 80, ZOOM_MAX = 200, ZOOM_STEP = 10;
+    // the split pane can go smaller: a narrow pane laid out as a phone looks big on a car screen
+    public static final int PANE_ZOOM_MIN = 50;
 
     private Prefs() {
     }
@@ -304,11 +306,11 @@ public final class Prefs {
 
     /** How big the split pane's app looks, in percent (80-200, default 100). */
     public static int paneZoom(Context c) {
-        return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, p(c).getInt("pane_zoom", 100)));
+        return Math.max(PANE_ZOOM_MIN, Math.min(ZOOM_MAX, p(c).getInt("pane_zoom", 100)));
     }
 
     public static void setPaneZoom(Context c, int percent) {
-        p(c).edit().putInt("pane_zoom", Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, percent))).apply();
+        p(c).edit().putInt("pane_zoom", Math.max(PANE_ZOOM_MIN, Math.min(ZOOM_MAX, percent))).apply();
     }
 
     /** The pane's share of the width in percent (20-50, default 33). */
