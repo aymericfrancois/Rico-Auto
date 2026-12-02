@@ -44,6 +44,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 GOOGLE = "https://dl.google.com/android/maven2/"
 CENTRAL = "https://repo1.maven.org/maven2/"
+# Google's mirror of Maven Central: used when Central answers 429 (it limits shared CI addresses)
+CENTRAL_MIRROR = "https://maven-central.storage-download.googleapis.com/maven2/"
 GOOGLE_GROUPS = ("androidx.", "com.android.", "com.google.android.", "com.google.firebase",
                  "android.arch.", "com.google.testing.platform", "com.google.gms")
 
@@ -122,23 +124,31 @@ class Repo:
 
     def _bases(self, group):
         g = (GOOGLE, CENTRAL)
-        return g if group.startswith(GOOGLE_GROUPS) else g[::-1]
+        g = g if group.startswith(GOOGLE_GROUPS) else g[::-1]
+        return g + (CENTRAL_MIRROR,)
 
     def _fetch(self, group, rel):
+        limited = None
         for base in self._bases(group):
             try:
-                for attempt in range(6):
+                for attempt in range(3):
                     try:
                         with urllib.request.urlopen(base + rel, timeout=60) as r:
                             return r.read()
                     except urllib.error.HTTPError as e:
                         # 429: the repository (or a proxy) asks to slow down
-                        if e.code != 429 or attempt == 5:
+                        if e.code != 429 or attempt == 2:
                             raise
                         time.sleep(2 * (attempt + 1))
             except urllib.error.HTTPError as e:
+                if e.code == 429:
+                    log("429 from", base + rel, "- trying the next repository")
+                    limited = e
+                    continue
                 if e.code not in (403, 404):
                     raise
+        if limited is not None:
+            raise limited
         return None
 
     def get(self, group, rel, cache=True):
