@@ -90,4 +90,9 @@ interface IDisplayService {
     // A diagnostic for an app that behaves differently while Android Auto is connected (Waze):
     // who binds its services, the UI mode and the car projection state. Plain text.
     String diag(String pkg) = 24;
+
+    // Whether Android Auto (gearhead) holds a binding to this package's services: "free" or
+    // "bound"; with stop and bound, the package is force-stopped (which drops the binding) and
+    // "stopped" is returned.
+    String detachFromCar(String pkg, boolean stop) = 25;
 }

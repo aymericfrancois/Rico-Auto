@@ -304,9 +304,9 @@ public final class Prefs {
         p(c).edit().putString("recent_apps", sb.toString()).apply();
     }
 
-    /** How big the split pane's app looks, in percent (80-200, default 100). */
+    /** How big the split pane's app looks, in percent (50-200, default 60). */
     public static int paneZoom(Context c) {
-        return Math.max(PANE_ZOOM_MIN, Math.min(ZOOM_MAX, p(c).getInt("pane_zoom", 100)));
+        return Math.max(PANE_ZOOM_MIN, Math.min(ZOOM_MAX, p(c).getInt("pane_zoom", 60)));
     }
 
     public static void setPaneZoom(Context c, int percent) {

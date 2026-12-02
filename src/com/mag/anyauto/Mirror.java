@@ -199,6 +199,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private static final double RENDER_MAX_PIXELS = 6_000_000;
     private static final int AA_BUTTON_DP = 64;       // the band under Android Auto's show/hide button
     private static final int PANE_DP = 360;           // the second pane's width in dp at zoom 100 %
+    private static final int PANE_PHONE_MAX_DP = 560;  // the pane's phone layout: at most this wide
     private static final int PORTRAIT_DP = 392;        // its width in dp: an ordinary phone
     private int pushedW, pushedH, pushedDpi;
     private float renderScale = 1f;
@@ -825,7 +826,15 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         // laid out like a phone of PANE_DP dp wide at zoom 100 %: a narrow pane at the car's density
         // is under 300 dp, where apps like ABRP cram and cut their widgets
         float base = content2.width() > 0 ? content2.width() * 160f / PANE_DP : dpi;
-        return Math.max(60, Math.round(base * Prefs.paneZoom(context) / 100f));
+        int d = Math.max(60, Math.round(base * Prefs.paneZoom(context) / 100f));
+        // the phone layout (Layout button, per app): the pane's shorter side stays under 600 dp,
+        // where apps switch to their tablet layout; a smaller zoom stops there
+        ComponentName a = app2;
+        if (a != null && Prefs.isPhoneLayout(context, a) && !content2.isEmpty()) {
+            int side = Math.min(content2.width(), content2.height());
+            d = Math.max(d, (int) Math.ceil(side * 160f / PANE_PHONE_MAX_DP));
+        }
+        return d;
     }
 
     /** The zoom of what the zoom buttons act on: the pane after a tap in it, else the first app. */
@@ -835,12 +844,19 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
 
     /** The layout button (worker thread): this app gets the phone layout, or the tablet one again. */
     private void toggleLayout() {
-        ComponentName a = app;
+        boolean pane = pane2Active && !content2.isEmpty() && app2 != null;
+        ComponentName a = pane ? app2 : app;
         if (a == null) return;
         boolean phone = !Prefs.isPhoneLayout(context, a);
         Prefs.setPhoneLayout(context, a, phone);
-        say(phone ? "Portrait layout for this app" : "Tablet layout for this app", false);
-        applyContent(); // the app's box changes shape
+        say((phone ? "Phone layout: " : "Tablet layout: ") + label(a), false);
+        if (pane) {
+            touch2.area(content2.width(), content2.height(), paneDpi(), null);
+            sync(); // the pane is laid out again at its new density
+            carLog();
+        } else {
+            applyContent(); // the app's box changes shape
+        }
     }
 
     /** For the preview's rail: zoom a step (+1 or -1), and the layout switch of the open app. */
@@ -1489,6 +1505,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
                 if (keep) tellDark(s);
             }
             if (app != null && !app.equals(launched)) {
+                detachFromCar(s, app);
                 String r = s.launch(app);
                 if (!"ok".equals(r)) {
                     setProblem(new Problem("Can't open " + label(app), r + ". Try again from Apps."));
@@ -1535,6 +1552,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             }
         }
         if (!app2.equals(launched2)) {
+            detachFromCar(s, app2);
             String r = s.launch2(app2);
             if ("ok".equals(r)) {
                 launched2 = app2;
@@ -1561,6 +1579,47 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
 
     private static final String WAZE = "com.waze";
     private boolean wazeChecked; // this drive wrote Waze's diagnostic
+    private int wazeRestarts;    // this drive's restarts of Waze to detach it from Android Auto
+    private static final int WAZE_RESTARTS_MAX = 2;
+
+    /**
+     * Android Auto keeps Waze's car service bound, so Waze believes it runs on the car screen and
+     * shows only its turn-by-turn list. Before Waze opens on a display: if Android Auto holds it,
+     * Waze is force-stopped, which drops that binding, and then starts fresh on the display. A few
+     * seconds later the binding is checked again (the car screen log says what happened); if
+     * Android Auto took it back, Waze is restarted once more (at most WAZE_RESTARTS_MAX a drive).
+     */
+    private void detachFromCar(IDisplayService s, ComponentName c) throws RemoteException {
+        if (!car || c == null || !WAZE.equals(c.getPackageName()) || wazeRestarts >= WAZE_RESTARTS_MAX) return;
+        String r = s.detachFromCar(WAZE, true);
+        Log.i(TAG, "waze before launch: " + r);
+        if ("stopped".equals(r)) {
+            wazeRestarts++;
+            Prefs.addCarLog(context, stamp() + " Waze: bound by Android Auto, restarted");
+        }
+        io.removeCallbacks(checkWaze);
+        io.postDelayed(checkWaze, 6000);
+    }
+
+    private final Runnable checkWaze = this::checkWaze;
+
+    private void checkWaze() {
+        String[] r = {null};
+        call(s -> r[0] = s.detachFromCar(WAZE, false));
+        if (r[0] == null) return;
+        boolean bound = "bound".equals(r[0]);
+        Prefs.addCarLog(context, stamp() + " Waze: " + (bound ? "Android Auto bound it again" : "free of Android Auto"));
+        if (!bound || wazeRestarts >= WAZE_RESTARTS_MAX) return;
+        // restart it where it is
+        if (app != null && WAZE.equals(app.getPackageName())) launched = null;
+        else if (app2 != null && WAZE.equals(app2.getPackageName())) launched2 = null;
+        else return;
+        relayout();
+    }
+
+    private static String stamp() {
+        return new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date());
+    }
     private String carLogLast = "";
 
     /**

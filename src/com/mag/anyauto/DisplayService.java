@@ -727,6 +727,17 @@ public final class DisplayService extends IDisplayService.Stub {
         return sb.toString();
     }
 
+    @Override
+    public String detachFromCar(String pkg, boolean stop) {
+        String out = run(new String[]{"dumpsys", "activity", "services", pkg}, "gearhead", 5);
+        boolean bound = out.contains("com.google.android.projection.gearhead");
+        if (!bound) return "free";
+        if (!stop) return "bound";
+        String r = run(new String[]{"am", "force-stop", pkg}, ".", 5);
+        Log.i(TAG, "force-stop " + pkg + ": " + r.trim());
+        return "stopped";
+    }
+
     /** A shell command's output lines that match the pattern, at most this many (shell user). */
     private static String run(String[] cmd, String pattern, int max) {
         StringBuilder sb = new StringBuilder();
