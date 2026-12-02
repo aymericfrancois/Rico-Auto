@@ -194,6 +194,8 @@ public final class MainActivity extends Activity implements Shell.Listener {
                     .setTitle("Second app, in a narrow pane beside the first")
                     .setSingleChoiceItems(names, sel, (d, which) -> {
                         Prefs.setSplitApp(this, which == 0 ? null : apps.get(which - 1).component);
+                        Prefs.setSplitOn(this, which != 0);
+                        Prefs.setSplitPhase(this, which == 0 ? 0 : 1);
                         Mirror.settingsChanged();
                         d.dismiss();
                     })
@@ -286,6 +288,8 @@ public final class MainActivity extends Activity implements Shell.Listener {
         if (item.getItemId() == MENU_CAR_LOG) {
             String log = Prefs.carLog(this);
             if (log.isEmpty()) log = "Nothing yet: it fills in once the car has shown Rico Auto.";
+            String diag = Mirror.wazeDiag(this);
+            if (!diag.isEmpty()) log += "\n\n" + diag;
             final String text = log;
             new AlertDialog.Builder(this)
                     .setTitle("Car screen log")

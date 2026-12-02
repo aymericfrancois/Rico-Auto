@@ -154,11 +154,24 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private int displayId2 = -1;
     private int pushed2W, pushed2H, pushed2Dpi;
     private boolean pushed2On;
-    private volatile boolean pickPane;
-    private String carLogKey = "";
+    // the apps grid chooses an app for: 0 the selected pane, 1 the big one, 2 the narrow one
+    private volatile int pickTarget;
     private long lastBack;
-    private int backCount;
-    private static final long BACK_SPAM_MS = 900;
+    private int backCount, backPane;
+    // Back pressed this many times, each within BACK_SPAM_MS of the last: the apps grid for that pane
+    private static final long BACK_SPAM_MS = 1500;
+    private static final int BACK_SPAM_COUNT = 3;
+    // the selected pane's blue outline shows this long
+    private static final long HIGHLIGHT_MS = 2500;
+    // the dock: its band at the top of the apps, up to DOCK_APPS recent apps, gone after DOCK_MS
+    private static final int DOCK_BAND_DP = 28;
+    private static final int DOCK_APPS = 4;
+    private static final long DOCK_MS = 5000;
+    private final Rect dockBand = new Rect();
+    private final Rect dockPanel = new Rect();
+    private ComponentName[] dockApps;  // null: no dock; an entry null is "All apps"
+    private final Runnable hideDock = () -> showDock(false);
+    private final Runnable unflash = this::unflash;
     private volatile boolean pane2Active;      // the last tap was in the pane: scrolls and Back go there
     private final Rect navBar = new Rect(); // the car's navigation bar, or empty
     private int navSkip;                    // px at its top without buttons (under Android Auto's button)
@@ -293,28 +306,105 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         });
     }
 
-    /** Shows this app on the display (starting it there, or moving its task there). */
+    /**
+     * Shows this app (starting it, or moving its task to the display). In the split view it goes
+     * into the pane the apps grid was opened for, else the selected one (blue outline).
+     */
     public void open(ComponentName c) {
-        io.post(() -> {
-            if (pickPane) { // the Split button asked for the second app
-                pickPane = false;
-                Prefs.setSplitApp(context, c.equals(app) ? null : c);
-                applyContent();
-                return;
-            }
-            app = c;
-            launched = null;
-            relayout(); // a hidden navigation bar goes once an app is open
-        });
+        // read now: the grid's onStop (cancelPick) runs before the worker gets to this
+        int target = pickTarget;
+        pickTarget = 0;
+        io.post(() -> openIn(c, target));
     }
 
-    /** True while the apps grid is choosing the second app (the Split button). */
-    public boolean pickingPane() {
-        return pickPane;
+    /** What the apps grid is choosing for: 0 the selected pane, 1 the big one, 2 the narrow one. */
+    public int pickingFor() {
+        return pickTarget;
     }
 
     public void cancelPick() {
-        pickPane = false;
+        pickTarget = 0;
+    }
+
+    /** Worker thread: puts the app into pane 1 (the big one, display 1) or 2 (the narrow one). */
+    private void openIn(ComponentName c, int target) {
+        boolean split = Prefs.splitOn(context) && Prefs.splitApp(context) != null;
+        if (target == 0) target = split && pane2Active ? 2 : 1;
+        ComponentName other = Prefs.splitApp(context);
+        Prefs.addRecent(context, c);
+        if (target == 2) {
+            if (c.equals(other) && Prefs.splitOn(context)) {
+                pane2Active = true;
+                if (launched2 == null) relayout(); // it quit: start it again
+                flash();
+                return; // already there
+            }
+            if (c.equals(app)) {
+                if (other == null) {
+                    say("Choose another app for the second pane", false);
+                    return;
+                }
+                setApp(other); // the big app chosen for the pane: the two swap
+            }
+            Prefs.setSplitApp(context, c);
+            if (!Prefs.splitOn(context)) {
+                Prefs.setSplitOn(context, true);
+                Prefs.setSplitPhase(context, 1);
+            }
+            pane2Active = true;
+        } else {
+            if (c.equals(app)) {
+                if (launched == null) relayout();
+                flash();
+                return;
+            }
+            if (c.equals(other)) {
+                // the other app chosen for the big pane: the two swap
+                Prefs.setSplitApp(context, app);
+                if (app == null) Prefs.setSplitOn(context, false);
+                int ph = Prefs.splitPhase(context);
+                Prefs.setSplitPhase(context, Prefs.splitOn(context) ? (ph == 1 ? 2 : 1) : (ph == 0 ? 3 : 0));
+            }
+            setApp(c);
+            pane2Active = false;
+        }
+        showDock(false);
+        relayout(); // a hidden navigation bar goes once an app is open
+        flash();
+        main.post(listener::onMirrorChanged);
+    }
+
+    /** The big pane's app (display 1), remembered for the next drive. */
+    private void setApp(ComponentName c) {
+        app = c;
+        launched = null;
+        if (c != null) Prefs.setLast(context, c);
+        else Prefs.clearLast(context);
+    }
+
+    /** The selected pane's blue outline, for a moment (worker thread). Split view only. */
+    private void flash() {
+        io.removeCallbacks(unflash);
+        if (content2.isEmpty()) {
+            compositor.highlight(new Rect());
+            return;
+        }
+        compositor.highlight(pane2Active ? content2 : content);
+        io.postDelayed(unflash, HIGHLIGHT_MS);
+    }
+
+    private void unflash() {
+        compositor.highlight(new Rect());
+    }
+
+    /** The apps grid, choosing an app for this pane (worker thread). */
+    private void pickFor(int pane, String why) {
+        pickTarget = pane;
+        if (why != null) say(why, false);
+        main.post(() -> {
+            Nav n = nav;
+            if (n != null) n.apps();
+        });
     }
 
     /** The car screen's handler for the navigation bar's Apps button and messages. */
@@ -341,14 +431,86 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
 
     /** A tap at a point of the screen surface: the navigation bar's, or the app's (worker thread). */
     private void tap(float x, float y) {
+        if (dockApps != null) { // the dock is open: a tap picks from it, or closes it
+            int i = Compositor.dockSlot(dockPanel, dockApps.length, dpi, x, y);
+            ComponentName[] apps = dockApps;
+            showDock(false);
+            if (i >= 0) {
+                if (apps[i] == null) pickFor(0, null);
+                else openIn(apps[i], 0);
+            }
+            return;
+        }
+        if (dockBand.contains((int) x, (int) y)) {
+            showDock(true);
+            return;
+        }
         if (navBar.contains((int) x, (int) y)) navTap(Compositor.navButton(navBar, navSkip, dpi, y));
         else if (content2.contains((int) x, (int) y)) {
-            pane2Active = true;
+            select(true);
             touch2.click(x - content2.left, y - content2.top);
         } else if (content.contains((int) x, (int) y)) {
-            pane2Active = false;
+            select(false);
             touch.click(x - content.left, y - content.top);
         }
+    }
+
+    /** A tap in a pane selects it: Back, Close, the zoom and the apps grid act on it then. */
+    private void select(boolean pane2) {
+        if (pane2Active == pane2) return;
+        pane2Active = pane2;
+        flash();
+    }
+
+    /**
+     * The dock (worker thread): the recent apps that aren't on the screen, and the apps grid, in a
+     * panel over the top of the apps. Goes by itself after DOCK_MS.
+     */
+    private void showDock(boolean on) {
+        io.removeCallbacks(hideDock);
+        if (!on || screen == null) {
+            if (dockApps != null) {
+                dockApps = null;
+                dockPanel.setEmpty();
+                compositor.dock(null, null, null);
+            }
+            return;
+        }
+        ComponentName other = Prefs.splitOn(context) ? Prefs.splitApp(context) : null;
+        java.util.List<ComponentName> list = new java.util.ArrayList<>();
+        java.util.Set<String> chosen = Prefs.carApps(context);
+        for (ComponentName c : Prefs.recent(context)) {
+            if (list.size() >= DOCK_APPS) break;
+            if (c.equals(app) || c.equals(other) || !chosen.contains(c.flattenToString())) continue;
+            list.add(c);
+        }
+        list.add(null); // the apps grid
+        int n = list.size();
+        Rect area = new Rect(content);
+        if (!content2.isEmpty()) area.union(content2);
+        if (!dockBand.isEmpty()) area.union(dockBand);
+        Rect panel = Compositor.dockPanel(area, n, dpi);
+        android.graphics.Bitmap[] icons = new android.graphics.Bitmap[n];
+        String[] labels = new String[n];
+        PackageManager pm = context.getPackageManager();
+        int px = Math.round(Compositor.DOCK_ICON_DP * dpi / 160f);
+        for (int i = 0; i < n; i++) {
+            ComponentName c = list.get(i);
+            if (c == null) {
+                labels[i] = "All apps";
+                continue;
+            }
+            labels[i] = label(c);
+            try {
+                icons[i] = Apps.bitmap(pm.getActivityIcon(c), Math.max(16, px));
+            } catch (PackageManager.NameNotFoundException e) {
+                icons[i] = null;
+            }
+        }
+        dockApps = list.toArray(new ComponentName[0]);
+        dockPanel.set(panel);
+        compositor.dock(panel, icons, labels);
+        io.postDelayed(hideDock, DOCK_MS);
     }
 
     /**
@@ -482,6 +644,8 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private Rect pointerArea() {
         Rect r = new Rect(content);
         if (!navBar.isEmpty()) r.union(navBar);
+        if (!content2.isEmpty()) r.union(content2);
+        if (!dockBand.isEmpty()) r.union(dockBand);
         int in = Math.round(POINTER_INSET_DP * dpi / 160f);
         if (r.width() > 4 * in && r.height() > 4 * in) {
             r.inset(r.left <= 0 ? in : 0, r.top <= 0 ? in : 0);
@@ -713,6 +877,8 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         compositor.navPressed(button);
         // like a finger on the app: wakes the phone again if the user had put it to sleep
         if (car && pushedKeep) call(s -> s.keepRunning(true));
+        showDock(false);
+        if (button != Compositor.NAV_SPLIT && button != Compositor.NAV_HIDE) flash(); // what the button acts on
         switch (button) {
             case Compositor.NAV_BACK:
                 back(); // the last-touched pane, and the apps after three in a row or when the app quits
@@ -724,23 +890,10 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
                 });
                 break;
             case Compositor.NAV_SPLIT:
-                if (Prefs.splitApp(context) != null && app != null) {
-                    swapPanes();
-                } else {
-                    pickPane = true;
-                    say("Choose the second app", false);
-                    main.post(() -> {
-                        Nav n = nav;
-                        if (n != null) n.apps();
-                    });
-                }
+                splitStep();
                 break;
             case Compositor.NAV_CLOSE:
-                if (pane2Active && !content2.isEmpty()) { // the second app was the last touched: close its pane
-                    Prefs.setSplitApp(context, null);
-                    say("Split view off", false);
-                    applyContent();
-                } else closeApp();
+                closeSelected();
                 break;
             case Compositor.NAV_ZOOM_OUT:
                 zoomBy(-Prefs.ZOOM_STEP);
@@ -761,6 +914,77 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     }
 
     /**
+     * Close (worker thread). In the split view it closes the selected app only, and the other one
+     * gets the whole screen. With one app on the screen and another one kept for the split, that
+     * other one comes back full screen. Otherwise the display is left empty ({@link #closeApp()}).
+     */
+    private void closeSelected() {
+        ComponentName other = Prefs.splitApp(context);
+        if (other == null || app == null || other.equals(app)) {
+            Prefs.setSplitApp(context, null);
+            closeApp();
+            return;
+        }
+        boolean split = Prefs.splitOn(context) && !content2.isEmpty();
+        ComponentName gone = split && pane2Active ? other : app;
+        String[] r = {null};
+        call(s -> r[0] = s.closePackage(gone.getPackageName()));
+        Log.i(TAG, "close " + gone.flattenToShortString() + ": " + r[0]);
+        if (r[0] != null && !"ok".equals(r[0]) && !"none".equals(r[0])) {
+            say("Can't close the app: " + (r[0].startsWith("close: ") ? r[0].substring(7) : r[0]), false);
+            return;
+        }
+        if (gone.equals(app)) setApp(other);
+        Prefs.setSplitApp(context, null);
+        Prefs.setSplitOn(context, false);
+        Prefs.setSplitPhase(context, 0);
+        pane2Active = false;
+        say(label(gone) + " closed", false);
+        relayout();
+        flash();
+        main.post(listener::onMirrorChanged);
+    }
+
+    /**
+     * The Split button (worker thread): no second app yet, the grid chooses one; else the next of
+     * full screen A, A | B, B | A, full screen B.
+     */
+    private void splitStep() {
+        ComponentName other = Prefs.splitApp(context);
+        if (app == null) return;
+        if (other == null || other.equals(app)) {
+            pickFor(2, "Choose the second app");
+            return;
+        }
+        boolean on = Prefs.splitOn(context);
+        int phase = Prefs.splitPhase(context);
+        if (on && phase != 1 && phase != 2) phase = 1;
+        if (!on && phase != 0 && phase != 3) phase = 0;
+        switch (phase) {
+            case 0: // full screen A -> A | B
+                Prefs.setSplitOn(context, true);
+                break;
+            case 1: // A | B -> B | A
+            case 3: // full screen B -> full screen A
+                Prefs.setSplitApp(context, app);
+                setApp(other);
+                launched2 = null;
+                break;
+            case 2: // B | A -> full screen B
+                Prefs.setSplitOn(context, false);
+                break;
+        }
+        int next = (phase + 1) & 3;
+        Prefs.setSplitPhase(context, next);
+        pane2Active = false;
+        ComponentName second = Prefs.splitApp(context);
+        say(next == 1 || next == 2 ? label(app) + " | " + label(second) : "Full screen: " + label(app), false);
+        relayout();
+        flash();
+        main.post(listener::onMirrorChanged);
+    }
+
+    /**
      * Closes the app on the display (its tasks are removed, as a swipe in Recents does) and
      * leaves the display empty; the next drive starts at the apps grid.
      */
@@ -775,9 +999,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
                 say("Can't close the app: " + (r[0].startsWith("close: ") ? r[0].substring(7) : r[0]), false);
                 return;
             }
-            app = null;
-            launched = null;
-            Prefs.clearLast(context);
+            setApp(null);
             relayout();
             main.post(listener::onMirrorChanged);
         });
@@ -822,10 +1044,10 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
                 }
             }
             if (content2.contains((int) x, (int) y)) {
-                pane2Active = true;
+                select(true);
                 touch2.scale(x - content2.left, y - content2.top, factor);
             } else {
-                if (content.contains((int) x, (int) y)) pane2Active = false;
+                if (content.contains((int) x, (int) y)) select(false);
                 touch.scale(x - content.left, y - content.top, factor);
             }
         });
@@ -883,65 +1105,62 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         m.main.post(m.listener::onMirrorChanged); // Android Auto's buttons (Pointer)
     }
 
-    /** The app's Back (the car's Back button, the preview's rail). */
+    /**
+     * The app's Back (the car's Back button, the preview's rail, the bar), for the selected pane.
+     * Pressed three times in a row, or when the app quits on it, the apps grid opens to choose
+     * another app for that pane.
+     */
     public void back() {
-        // Back pressed three times in a row: the app has nothing left to go back to, show the apps
+        io.post(this::backNow);
+    }
+
+    private void backNow() {
+        int pane = pane2Active && !content2.isEmpty() ? 2 : 1;
         long now = SystemClock.uptimeMillis();
-        backCount = now - lastBack < BACK_SPAM_MS ? backCount + 1 : 1;
+        backCount = pane == backPane && now - lastBack < BACK_SPAM_MS ? backCount + 1 : 1;
+        backPane = pane;
         lastBack = now;
-        if (backCount >= 3) {
+        if (backCount >= BACK_SPAM_COUNT) {
             backCount = 0;
-            main.post(() -> {
-                Nav n = nav;
-                if (n != null) n.apps();
-            });
+            pickFor(pane, content2.isEmpty() ? null
+                    : pane == 2 ? "Choose the app for the narrow pane" : "Choose the app for the big pane");
             return;
         }
-        io.post(() -> {
-            // like a finger on the app: wakes the phone again if the user had put it to sleep
-            if (car && pushedKeep) call(s -> s.keepRunning(true));
-            if (pane2Active && !content2.isEmpty()) call(s -> s.key2(KeyEvent.KEYCODE_BACK));
-            else call(s -> s.key(KeyEvent.KEYCODE_BACK));
-        });
-        // the app may have quit on that Back: an empty display is black, so show the apps then
-        io.postDelayed(this::checkAppGone, 700);
+        // like a finger on the app: wakes the phone again if the user had put it to sleep
+        if (car && pushedKeep) call(s -> s.keepRunning(true));
+        if (pane == 2) call(s -> s.key2(KeyEvent.KEYCODE_BACK));
+        else call(s -> s.key(KeyEvent.KEYCODE_BACK));
+        // the app may have quit on that Back: show the apps for that pane then
+        io.postDelayed(() -> checkAppGone(pane), 800);
     }
 
-    /** Swaps the two apps: the big one goes to the narrow pane and the other way (worker thread). */
-    private void swapPanes() {
-        ComponentName second = Prefs.splitApp(context);
-        if (second == null || app == null) return;
-        Prefs.setSplitApp(context, app);
-        app = second;
-        launched = null;
-        launched2 = null;
-        say("Swapped", false);
-        relayout();
-    }
-
-    /** The preview's Split button: swaps the two apps, if a second one is set. */
+    /** The preview's Split button: the next step of the split cycle. */
     void splitSwap() {
         io.post(() -> {
-            if (Prefs.splitApp(context) != null && app != null) swapPanes();
+            if (Prefs.splitApp(context) != null && app != null) splitStep();
             else say("Choose the second app in the menu: Split view", false);
         });
     }
 
-    private void checkAppGone() {
-        if (app == null || launched == null || pane2Active) return;
-        boolean[] has = {true};
-        call(s -> has[0] = s.hasApp());
-        if (has[0]) return;
-        Log.i(TAG, "the app quit: apps");
-        app = null;
-        launched = null;
-        Prefs.clearLast(context);
-        relayout();
-        main.post(() -> {
-            listener.onMirrorChanged();
-            Nav n = nav;
-            if (n != null) n.apps();
-        });
+    /** After a Back: did the pane's app quit (or go behind another one)? Then the grid for that pane. */
+    private void checkAppGone(int pane) {
+        ComponentName expect = pane == 2 ? Prefs.splitApp(context) : app;
+        if (expect == null || (pane == 1 && launched == null) || (pane == 2 && launched2 == null)) return;
+        if (pickTarget != 0) return; // the grid is open already
+        String[] top = {"?"};
+        call(s -> top[0] = s.topPackage(pane));
+        if ("?".equals(top[0]) || expect.getPackageName().equals(top[0])) return;
+        Log.i(TAG, "pane " + pane + ": " + expect.getPackageName() + " quit (top: "
+                + (top[0].isEmpty() ? "none" : top[0]) + ")");
+        if (pane == 1) launched = null; // choosing it again starts it again
+        else launched2 = null;
+        if (pane == 1 && content2.isEmpty() && top[0].isEmpty()) {
+            // nothing left on the screen: "No app open" behind the grid
+            setApp(null);
+            relayout();
+            main.post(listener::onMirrorChanged);
+        }
+        pickFor(pane, null);
     }
 
     /** Closes the display and stops the worker. */
@@ -1094,13 +1313,24 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
                 r = new Rect(r.left + bw, r.top, r.right, r.bottom);
             }
         }
-        // Android Auto's show/hide button floats at the top right of the surface and cannot be
-        // moved: with the bar on the left (or hidden) it would sit on the app's own top-right
-        // buttons (YouTube's settings). Keep that band free, the app starts below it.
-        if (car && app != null && !(right && !bar.isEmpty()) && r.width() >= screenW * 0.5f
-                && Prefs.navButton(context)) {
-            int band = Math.round(AA_BUTTON_DP * dpi / 160f);
-            if (r.top < band && r.height() > band * 3) r = new Rect(r.left, r.top + (band - r.top), r.right, r.bottom);
+        // The dock's band at the top of the apps: a tap there opens the dock. Android Auto's
+        // show/hide button floats at the top right of the surface and cannot be moved: with the bar
+        // on the left (or hidden) it would sit on the app's own top-right buttons (YouTube's
+        // settings), so the band is at least as tall as that button, and the app starts below it.
+        Rect dband = new Rect();
+        if (car && app != null && r.width() >= screenW * 0.5f) {
+            boolean aaOver = !(right && !bar.isEmpty()) && Prefs.navButton(context);
+            int want = aaOver ? Math.round(AA_BUTTON_DP * dpi / 160f) : 0;
+            int bottom = Math.max(want, r.top + Math.round(DOCK_BAND_DP * dpi / 160f));
+            if (r.height() > (bottom - r.top) * 3) {
+                dband.set(r.left, r.top, r.right, bottom);
+                r = new Rect(r.left, bottom, r.right, r.bottom);
+            }
+        }
+        if (!dband.equals(dockBand)) {
+            dockBand.set(dband);
+            compositor.band(dockBand);
+            showDock(false);
         }
         if (!bar.equals(navBar) || skip != navSkip || right != navRight) {
             navBar.set(bar);
@@ -1111,7 +1341,8 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         }
         // the split view: the second app's pane takes the right of the area, if it is wide enough
         Rect pane = new Rect();
-        app2 = Prefs.splitApp(context);
+        app2 = Prefs.splitOn(context) ? Prefs.splitApp(context) : null;
+        if (app2 != null && app2.equals(app)) app2 = null;
         if (app2 != null && app != null && r.width() >= screenW * 0.5f) {
             int w2 = Math.round(r.width() * Prefs.splitShare(context) / 100f);
             pane.set(r.right - w2, r.top, r.right, r.bottom);
@@ -1123,6 +1354,9 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             pane2Scale = k2;
             Log.i(TAG, "pane " + (pane.isEmpty() ? "off" : pane.toShortString()));
             compositor.content2(pane, pane2Scale);
+            if (pane.isEmpty()) pane2Active = false;
+            showDock(false);
+            unflash(); // the outline was for the old layout
             touch2.area(Math.max(1, pane.width()), Math.max(1, pane.height()), paneDpi(), null);
         }
         // the portrait layout (the nav bar's Portrait button): the app gets a phone-shaped box, centred
@@ -1260,6 +1494,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
                 }
                 launched = app;
                 Log.i(TAG, "opened " + app.flattenToShortString() + " on display " + displayId);
+                diagLater(app);
                 compositor.nav(navBar, navSkip, navRight, true);
             }
             if (launched == null) compositor.nav(navBar, navSkip, navRight, false);
@@ -1302,6 +1537,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             if ("ok".equals(r)) {
                 launched2 = app2;
                 Log.i(TAG, "opened " + app2.flattenToShortString() + " in the pane, display " + displayId2);
+                diagLater(app2);
             } else {
                 Log.w(TAG, "pane: " + r);
             }
@@ -1319,6 +1555,48 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         darkTold = true;
         Prefs.addDarkTold(context);
         say("Your phone's screen is off on purpose while AnyAuto runs. It comes back when you leave AnyAuto.", true);
+    }
+
+    private static final String WAZE = "com.waze";
+    private boolean wazeChecked; // this drive wrote Waze's diagnostic
+
+    /**
+     * Waze shows only its turn-by-turn list while it believes Android Auto runs it. Once per drive,
+     * a few seconds after it opens in the car, the shell side writes who binds Waze's services and
+     * the UI mode to waze_diag.txt (shown under the phone's car screen log).
+     */
+    private void diagLater(ComponentName c) {
+        if (!car || wazeChecked || c == null || !WAZE.equals(c.getPackageName())) return;
+        wazeChecked = true;
+        io.postDelayed(() -> {
+            String[] r = {null};
+            call(s -> r[0] = s.diag(WAZE));
+            if (r[0] == null) return;
+            String text = "Waze diagnostic " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",
+                    java.util.Locale.ROOT).format(new java.util.Date()) + "\n" + r[0];
+            try {
+                java.io.File dir = context.getExternalFilesDir(null);
+                if (dir != null) {
+                    try (java.io.FileWriter w = new java.io.FileWriter(new java.io.File(dir, "waze_diag.txt"))) {
+                        w.write(text);
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "waze diag: " + e);
+            }
+            Log.i(TAG, text);
+        }, 6000);
+    }
+
+    /** The last Waze diagnostic, or "". */
+    static String wazeDiag(Context c) {
+        try {
+            java.io.File f = new java.io.File(c.getExternalFilesDir(null), "waze_diag.txt");
+            if (!f.exists()) return "";
+            return new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private String label(ComponentName c) {

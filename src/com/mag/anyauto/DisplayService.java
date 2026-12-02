@@ -637,24 +637,117 @@ public final class DisplayService extends IDisplayService.Stub {
     public synchronized boolean hasApp() {
         if (display == null) return true; // unknown: leave things alone
         try {
-            Object atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
-            for (Method m : atm.getClass().getMethods()) {
-                if (!m.getName().equals("getTasks")) continue;
-                Class<?>[] p = m.getParameterTypes();
-                Object[] a = new Object[p.length];
-                for (int i = 0; i < p.length; i++) {
-                    if (p[i] == int.class) a[i] = i == 0 ? 100 : displayId;
-                    else if (p[i] == boolean.class) a[i] = false;
-                }
-                List<?> tasks = (List<?>) m.invoke(atm, a);
-                java.lang.reflect.Field onDisplay = android.app.TaskInfo.class.getField("displayId");
-                for (Object t : tasks) if (onDisplay.getInt((android.app.TaskInfo) t) == displayId) return true;
-                return false;
-            }
+            java.lang.reflect.Field onDisplay = android.app.TaskInfo.class.getField("displayId");
+            for (Object t : tasks()) if (onDisplay.getInt((android.app.TaskInfo) t) == displayId) return true;
+            return false;
         } catch (Throwable t) {
             Log.w(TAG, "hasApp: " + describe(t));
         }
         return true;
+    }
+
+    /**
+     * The tasks the system knows, most recent first (IActivityTaskManager.getTasks, whose
+     * parameters changed over the versions; see {@link #closeApp()}).
+     */
+    private List<?> tasks() throws Exception {
+        Object atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+        for (Method m : atm.getClass().getMethods()) {
+            if (!m.getName().equals("getTasks")) continue;
+            Class<?>[] p = m.getParameterTypes();
+            Object[] a = new Object[p.length];
+            for (int i = 0; i < p.length; i++) {
+                if (p[i] == int.class) a[i] = i == 0 ? 100 : -1;
+                else if (p[i] == boolean.class) a[i] = false;
+            }
+            return (List<?>) m.invoke(atm, a);
+        }
+        throw new IllegalStateException("no usable getTasks on " + atm.getClass().getName());
+    }
+
+    private static String pkgOf(android.app.TaskInfo info) {
+        ComponentName c = info.topActivity != null ? info.topActivity : info.baseActivity;
+        return c == null ? "" : c.getPackageName();
+    }
+
+    @Override
+    public synchronized String topPackage(int which) {
+        int id = which == 2 ? displayId2 : displayId;
+        if (id < 0) return "?";
+        try {
+            java.lang.reflect.Field onDisplay = android.app.TaskInfo.class.getField("displayId");
+            for (Object t : tasks()) {
+                android.app.TaskInfo info = (android.app.TaskInfo) t;
+                if (onDisplay.getInt(info) == id) return pkgOf(info);
+            }
+            return "";
+        } catch (Throwable t) {
+            Log.w(TAG, "topPackage: " + describe(t));
+            return "?";
+        }
+    }
+
+    @Override
+    public synchronized String closePackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return "none";
+        try {
+            Object atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+            Method remove = atm.getClass().getMethod("removeTask", int.class);
+            java.lang.reflect.Field onDisplay = android.app.TaskInfo.class.getField("displayId");
+            int removed = 0;
+            for (Object t : tasks()) {
+                android.app.TaskInfo info = (android.app.TaskInfo) t;
+                int d = onDisplay.getInt(info);
+                if (d != displayId && d != displayId2) continue;
+                boolean mine = pkg.equals(pkgOf(info))
+                        || (info.baseActivity != null && pkg.equals(info.baseActivity.getPackageName()));
+                if (!mine) continue;
+                boolean ok = (Boolean) remove.invoke(atm, info.taskId);
+                Log.i(TAG, "close " + pkg + ": task " + info.taskId + (ok ? " removed" : " not removed"));
+                if (ok) removed++;
+            }
+            return removed > 0 ? "ok" : "none";
+        } catch (Throwable t) {
+            lastError = "close: " + describe(t);
+            Log.w(TAG, lastError, t);
+            return lastError;
+        }
+    }
+
+    @Override
+    public String diag(String pkg) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("== services of ").append(pkg).append(" (who binds them)\n");
+        sb.append(run(new String[]{"dumpsys", "activity", "services", pkg},
+                "ServiceRecord|intent=|ConnectionRecord|binding|app=|created|Bindings|conn", 60));
+        sb.append("== ui mode\n");
+        sb.append(run(new String[]{"dumpsys", "uimode"}, "(?i)car|projection|mCurUiMode|night", 25));
+        sb.append("== processes\n");
+        sb.append(run(new String[]{"dumpsys", "activity", "processes", pkg}, "ProcessRecord|adjType|curProcState|connections", 20));
+        return sb.toString();
+    }
+
+    /** A shell command's output lines that match the pattern, at most this many (shell user). */
+    private static String run(String[] cmd, String pattern, int max) {
+        StringBuilder sb = new StringBuilder();
+        try {
+            java.lang.Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            java.util.regex.Pattern re = java.util.regex.Pattern.compile(pattern);
+            int n = 0;
+            try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()))) {
+                for (String line; (line = r.readLine()) != null; ) {
+                    if (n < max && re.matcher(line).find()) {
+                        sb.append(line.trim()).append('\n');
+                        n++;
+                    }
+                }
+            }
+            p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+            if (n == 0) sb.append("(nothing)\n");
+        } catch (Throwable t) {
+            sb.append("error: ").append(describe(t)).append('\n');
+        }
+        return sb.toString();
     }
 
     @Override

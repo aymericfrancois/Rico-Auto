@@ -78,4 +78,16 @@ interface IDisplayService {
     oneway void key2(int keyCode) = 19;
     void close2() = 20;
     boolean hasApp() = 21;
+
+    // The package of the top task on display 1 or 2 ("" when the display is empty or unknown):
+    // after a Back, tells whether the app quit (or went behind another one).
+    String topPackage(int which) = 22;
+
+    // Removes this package's tasks from both displays (Close in the split view: one app only).
+    // Returns "ok", "none" or the reason it failed.
+    String closePackage(String pkg) = 23;
+
+    // A diagnostic for an app that behaves differently while Android Auto is connected (Waze):
+    // who binds its services, the UI mode and the car projection state. Plain text.
+    String diag(String pkg) = 24;
 }

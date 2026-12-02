@@ -20,7 +20,6 @@ import androidx.lifecycle.LifecycleOwner;
 
 import com.mag.anyauto.Apps;
 import com.mag.anyauto.Mirror;
-import com.mag.anyauto.Prefs;
 
 import java.util.List;
 
@@ -79,7 +78,6 @@ final class AppsScreen extends Screen {
                     .setTitle(a.label)
                     .setImage(icon, GridItem.IMAGE_TYPE_LARGE)
                     .setOnClickListener(() -> {
-                        if (!mirror.pickingPane()) Prefs.setLast(c, a.component);
                         mirror.open(a.component);
                         getScreenManager().pop();
                     });
@@ -87,7 +85,8 @@ final class AppsScreen extends Screen {
             list.addItem(item.build());
         }
         return new GridTemplate.Builder()
-                .setTitle("Apps")
+                .setTitle(mirror.pickingFor() == 2 ? "App for the narrow pane"
+                        : mirror.pickingFor() == 1 ? "App for the big pane" : "Apps")
                 .setHeaderAction(open != null ? Action.BACK : Action.APP_ICON)
                 .setSingleList(list.build())
                 .build();

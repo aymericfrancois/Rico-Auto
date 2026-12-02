@@ -256,6 +256,52 @@ public final class Prefs {
         else p(c).edit().putString("split_app", cn.flattenToString()).apply();
     }
 
+    /** The split view is shown (the second app is kept while it is off: full screen of one app). */
+    public static boolean splitOn(Context c) {
+        return p(c).getBoolean("split_on", splitApp(c) != null);
+    }
+
+    public static void setSplitOn(Context c, boolean on) {
+        p(c).edit().putBoolean("split_on", on).apply();
+    }
+
+    /**
+     * Where the Split button is in its cycle: 0 full screen A, 1 A | B, 2 B | A, 3 full screen B.
+     * A is the app that was big when the split started.
+     */
+    public static int splitPhase(Context c) {
+        return Math.max(0, Math.min(3, p(c).getInt("split_phase", 0)));
+    }
+
+    public static void setSplitPhase(Context c, int phase) {
+        p(c).edit().putInt("split_phase", phase & 3).apply();
+    }
+
+    private static final int RECENT_MAX = 8;
+
+    /** The apps opened in the car, most recent first (the dock). */
+    public static java.util.List<ComponentName> recent(Context c) {
+        java.util.List<ComponentName> out = new java.util.ArrayList<>();
+        for (String f : p(c).getString("recent_apps", "").split("\n")) {
+            ComponentName cn = f.isEmpty() ? null : ComponentName.unflattenFromString(f);
+            if (cn != null) out.add(cn);
+        }
+        return out;
+    }
+
+    public static void addRecent(Context c, ComponentName cn) {
+        if (cn == null) return;
+        java.util.List<ComponentName> l = recent(c);
+        l.remove(cn);
+        l.add(0, cn);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(RECENT_MAX, l.size()); i++) {
+            if (i > 0) sb.append('\n');
+            sb.append(l.get(i).flattenToString());
+        }
+        p(c).edit().putString("recent_apps", sb.toString()).apply();
+    }
+
     /** How big the split pane's app looks, in percent (80-200, default 100). */
     public static int paneZoom(Context c) {
         return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, p(c).getInt("pane_zoom", 100)));
