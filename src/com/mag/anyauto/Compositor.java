@@ -162,6 +162,7 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
     private static final float HIGHLIGHT_DP = 3;
     // the bar's dock: Back, Options, the recent apps (icons, labels), All apps; null: the options
     private Bitmap[] dockIcons;
+    private boolean navSplit; // the split view is on: a dot on the Split button
     private String[] dockLabels;
     static final int DOCK_BACK = 0, DOCK_OPTIONS = 1, DOCK_FIRST_APP = 2;
 
@@ -207,6 +208,16 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
      * The bar shows the dock (Back, Options, these apps, All apps) instead of its options; null
      * icons: the options again.
      */
+    /** Whether the split view is on (a dot on the Split button). */
+    void navSplit(boolean on) {
+        gl.post(() -> {
+            if (on == navSplit) return;
+            navSplit = on;
+            renderNav();
+            draw();
+        });
+    }
+
     void navDock(Bitmap[] icons, String[] labels) {
         gl.post(() -> {
             dockIcons = icons;
@@ -465,7 +476,22 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
         return EGL14.eglChooseConfig(dpy, attrs, 0, out, 0, 1, n, 0) && n[0] > 0 ? out[0] : null;
     }
 
+    private boolean drawPending;
+    private final Runnable drawNow = this::drawNow;
+
+    /**
+     * Asks for one draw at the end of the GL thread's queue: frames of both displays, the bar and
+     * the outline that arrive meanwhile share it, instead of a full redraw and a buffer swap each
+     * (the swap can wait for the car's next frame, so two displays at 60 fps fell behind).
+     */
     private void draw() {
+        if (drawPending) return;
+        drawPending = true;
+        gl.post(drawNow);
+    }
+
+    private void drawNow() {
+        drawPending = false;
         if (window == EGL14.EGL_NO_SURFACE) return;
         makeCurrent(window);
         GLES20.glViewport(0, 0, surfaceW, surfaceH);
@@ -613,7 +639,8 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
         if (slot <= 0) return;
         int glyph = Math.round(Math.min(28 * s, slot * 0.45f));
         TextPaint label = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
-        label.setTextSize(12 * s);
+        label.setTextSize(11 * s);
+        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         label.setTextAlign(android.graphics.Paint.Align.CENTER);
         float labelGap = 4 * s;
         Paint.FontMetrics fm = label.getFontMetrics();
@@ -622,14 +649,22 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
 
         Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(b);
-        cv.drawColor(NAV_BG);
+        // a dark column with a soft vertical shade, tiles of the accent colour for what is active
+        Paint bg = new Paint();
+        bg.setShader(new android.graphics.LinearGradient(0, 0, 0, h, 0xFF1E2026, 0xFF111215,
+                android.graphics.Shader.TileMode.CLAMP));
+        cv.drawRect(0, 0, w, h, bg);
         Paint line = new Paint();
-        line.setColor(0x26FFFFFF);
+        line.setColor(0x1FFFFFFF);
         int hair = Math.max(1, Math.round(s));
         if (navRight) cv.drawRect(0, 0, hair, h, line);
         else cv.drawRect(w - hair, 0, w, h, line);
         Paint press = new Paint(Paint.ANTI_ALIAS_FLAG);
-        press.setColor(0x33FFFFFF);
+        press.setColor(0x803D8BFF);
+        Paint tile = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+        dot.setColor(HIGHLIGHT);
+        float in = 7 * s, radius = 14 * s;
         boolean dock = dockIcons != null;
         int appGlyph = Math.round(Math.min(36 * s, slot * 0.55f));
         Paint bmp = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
@@ -662,26 +697,46 @@ final class Compositor implements SurfaceTexture.OnFrameAvailableListener {
                 if (icon == null) res = R.drawable.ic_apps;
                 text = dockLabels != null && k < dockLabels.length ? dockLabels[k] : "";
             }
-            int fg = on ? 0xFFFFFFFF : 0x55FFFFFF;
+            int fg = on ? 0xFFFFFFFF : 0x4DFFFFFF;
             float top = navSkip + pad + i * slot;
-            if (i == navPressed && on) {
-                float in = 6 * s;
-                cv.drawRoundRect(in, top + in / 2, w - in, top + slot - in / 2, 12 * s, 12 * s, press);
+            float tTop = top + in / 2, tBottom = top + slot - in / 2;
+            if (dock && i == DOCK_OPTIONS) {
+                // the way back to the options, and a line between the bar's own buttons and the apps
+                tile.setColor(0x333D8BFF);
+                cv.drawRoundRect(in, tTop, w - in, tBottom, radius, radius, tile);
+                cv.drawRect(2 * in, top + slot - hair, w - 2 * in, top + slot, line);
+            } else if (dock && icon != null) {
+                tile.setColor(0x10FFFFFF);
+                cv.drawRoundRect(in, tTop, w - in, tBottom, radius, radius, tile);
             }
+            if (i == navPressed && on) cv.drawRoundRect(in, tTop, w - in, tBottom, radius, radius, press);
             int g = icon != null ? appGlyph : glyph;
             float block = g + (labels ? labelGap + labelH : 0);
             float y = top + (slot - block) / 2f;
             int gx = (w - g) / 2;
             if (icon != null) {
-                cv.drawBitmap(icon, null, new Rect(gx, Math.round(y), gx + g, Math.round(y) + g), bmp);
+                // the app's icon with rounded corners (a shader keeps the edge smooth)
+                android.graphics.BitmapShader sh = new android.graphics.BitmapShader(icon,
+                        android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
+                android.graphics.Matrix m = new android.graphics.Matrix();
+                m.setScale(g / (float) icon.getWidth(), g / (float) icon.getHeight());
+                m.postTranslate(gx, Math.round(y));
+                sh.setLocalMatrix(m);
+                bmp.setShader(sh);
+                cv.drawRoundRect(gx, Math.round(y), gx + g, Math.round(y) + g, g * 0.26f, g * 0.26f, bmp);
+                bmp.setShader(null);
             } else {
                 Drawable d = context.getDrawable(res).mutate();
                 d.setTint(fg);
                 d.setBounds(gx, Math.round(y), gx + g, Math.round(y) + g);
                 d.draw(cv);
             }
+            if (!dock && i == NAV_SPLIT && navSplit) {
+                // the split view is on: a dot at the glyph's corner
+                cv.drawCircle(gx + g + 2 * s, Math.round(y) + 2 * s, 3.5f * s, dot);
+            }
             if (labels) {
-                label.setColor(on ? 0xCCFFFFFF : 0x55FFFFFF);
+                label.setColor(on ? 0xB3FFFFFF : 0x4DFFFFFF);
                 String t = String.valueOf(TextUtils.ellipsize(text, label, w - 6 * s, TextUtils.TruncateAt.END));
                 cv.drawText(t, w / 2f, y + g + labelGap - fm.ascent, label);
             }

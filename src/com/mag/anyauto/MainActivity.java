@@ -39,7 +39,7 @@ public final class MainActivity extends Activity implements Shell.Listener {
     static final String UNKNOWNAUTO = "com.mag.unknownauto";
     static final String UNKNOWNAUTO_RELEASES = "https://github.com/GitMag/UnknownAuto/releases/latest";
     private static final int MENU_HELP = 1, MENU_INSTALL = 2, MENU_KEYBOARD = 3, MENU_FULL = 4, MENU_PHONE_ON = 5,
-            MENU_AUTO_UPDATE = 6, MENU_CHECK_UPDATE = 7, MENU_NAV_SIDE = 8, MENU_POINTER = 9, MENU_NAV_BUTTON = 10, MENU_SPLIT = 11, MENU_SPLIT_WIDTH = 12, MENU_CAR_LOG = 13;
+            MENU_AUTO_UPDATE = 6, MENU_CHECK_UPDATE = 7, MENU_NAV_SIDE = 8, MENU_POINTER = 9, MENU_NAV_BUTTON = 10, MENU_SPLIT = 11, MENU_SPLIT_WIDTH = 12, MENU_CAR_LOG = 13, MENU_SHARP = 14;
 
     private LinearLayout cards;
     private TextView section, sectionCount;
@@ -155,6 +155,8 @@ public final class MainActivity extends Activity implements Shell.Listener {
                 .setChecked(Prefs.navButton(this));
         menu.add(0, MENU_POINTER, 3, "Pointer buttons (knob)").setCheckable(true)
                 .setChecked(Prefs.pointerButtons(this));
+        menu.add(0, MENU_SHARP, 3, "Sharp rendering for every app (slower)").setCheckable(true)
+                .setChecked(Prefs.sharpAll(this));
         menu.add(0, MENU_AUTO_UPDATE, 4, "Check for updates automatically").setCheckable(true)
                 .setChecked(Prefs.autoUpdate(this));
         menu.add(0, MENU_CHECK_UPDATE, 5, "Check for updates now");
@@ -164,12 +166,53 @@ public final class MainActivity extends Activity implements Shell.Listener {
         return true;
     }
 
+    /** Everything the car screen logged, as one text file handed to the share sheet. */
+    private void shareLog() {
+        StringBuilder sb = new StringBuilder();
+        String version = "?";
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignore) {
+            // unknown
+        }
+        sb.append("Rico Auto ").append(version).append(", ").append(android.os.Build.MANUFACTURER).append(' ')
+                .append(android.os.Build.MODEL).append(", Android ").append(android.os.Build.VERSION.RELEASE)
+                .append("\n\n== Car screen log\n").append(Prefs.carLog(this))
+                .append("\n\n== Waze\n").append(Mirror.wazeDiag(this))
+                .append("\n\n== Events\n").append(EventLog.read(this));
+        try {
+            java.io.File dir = new java.io.File(getCacheDir(), "logs");
+            dir.mkdirs();
+            String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.ROOT).format(new java.util.Date());
+            java.io.File f = new java.io.File(dir, "rico-auto-log-" + stamp + ".txt");
+            try (java.io.FileWriter w = new java.io.FileWriter(f)) {
+                w.write(sb.toString());
+            }
+            android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".files", f);
+            Intent send = new Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .putExtra(Intent.EXTRA_SUBJECT, f.getName())
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(send, "Share the car log"));
+        } catch (Exception e) {
+            android.widget.Toast.makeText(this, "Can't share the log: " + e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         if (item.getItemId() == MENU_FULL) {
             boolean on = !item.isChecked();
             item.setChecked(on);
             Prefs.setFullScreen(this, on);
+            Mirror.settingsChanged();
+            return true;
+        }
+        if (item.getItemId() == MENU_SHARP) {
+            boolean on = !item.isChecked();
+            item.setChecked(on);
+            Prefs.setSharpAll(this, on);
             Mirror.settingsChanged();
             return true;
         }
@@ -290,10 +333,17 @@ public final class MainActivity extends Activity implements Shell.Listener {
             if (log.isEmpty()) log = "Nothing yet: it fills in once the car has shown Rico Auto.";
             String diag = Mirror.wazeDiag(this);
             if (!diag.isEmpty()) log += "\n\n" + diag;
-            final String text = log;
+            String events = EventLog.read(this);
+            int n = events.isEmpty() ? 0 : events.split("\n").length;
+            log += "\n\nEvent log: " + n + " lines (taps, drags, apps). Share sends everything as a file.";
             new AlertDialog.Builder(this)
                     .setTitle("Car screen log")
-                    .setMessage(text)
+                    .setMessage(log)
+                    .setPositiveButton("Share", (d, w) -> shareLog())
+                    .setNeutralButton("Clear", (d, w) -> {
+                        EventLog.clear(this);
+                        Prefs.clearCarLog(this);
+                    })
                     .setNegativeButton("Close", null)
                     .show();
             return true;

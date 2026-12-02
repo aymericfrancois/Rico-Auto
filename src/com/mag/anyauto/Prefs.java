@@ -150,6 +150,10 @@ public final class Prefs {
         return p(c).getString(CAR_LOG, "");
     }
 
+    static void clearCarLog(Context c) {
+        p(c).edit().remove(CAR_LOG).apply();
+    }
+
     static void addCarLog(Context c, String line) {
         String[] old = carLog(c).isEmpty() ? new String[0] : carLog(c).split("\n");
         StringBuilder sb = new StringBuilder();
@@ -256,6 +260,18 @@ public final class Prefs {
     public static void setSplitApp(Context c, ComponentName cn) {
         if (cn == null) p(c).edit().remove("split_app").apply();
         else p(c).edit().putString("split_app", cn.flattenToString()).apply();
+    }
+
+    /**
+     * Every app renders at the phone's own density and is scaled down (sharper, and right for apps
+     * that size things from the phone's density), not only the apps in the phone layout. Slower.
+     */
+    public static boolean sharpAll(Context c) {
+        return p(c).getBoolean("sharp_all", false);
+    }
+
+    public static void setSharpAll(Context c, boolean on) {
+        p(c).edit().putBoolean("sharp_all", on).apply();
     }
 
     /** The split view is shown (the second app is kept while it is off: full screen of one app). */

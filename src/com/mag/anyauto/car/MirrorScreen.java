@@ -182,6 +182,7 @@ final class MirrorScreen extends Screen implements SurfaceCallback, Mirror.Nav {
     @Override
     public void onSurfaceAvailable(@NonNull SurfaceContainer s) {
         Log.i(TAG, "surface " + s.getWidth() + "x" + s.getHeight() + "@" + s.getDpi());
+        com.mag.anyauto.EventLog.add("surface " + s.getWidth() + "x" + s.getHeight() + "@" + s.getDpi());
         if (s.getSurface() == null) return;
         Prefs.setCarSize(getCarContext(), s.getWidth(), s.getHeight());
         mirror.surface(s.getSurface(), s.getWidth(), s.getHeight(), s.getDpi());
@@ -190,18 +191,21 @@ final class MirrorScreen extends Screen implements SurfaceCallback, Mirror.Nav {
     @Override
     public void onVisibleAreaChanged(@NonNull Rect r) {
         Log.d(TAG, "visible area " + r.toShortString());
+        com.mag.anyauto.EventLog.add("visible area " + r.toShortString());
         mirror.visibleArea(r);
     }
 
     @Override
     public void onStableAreaChanged(@NonNull Rect r) {
         Log.d(TAG, "stable area " + r.toShortString());
+        com.mag.anyauto.EventLog.add("stable area " + r.toShortString());
         mirror.stableArea(r);
     }
 
     @Override
     public void onSurfaceDestroyed(@NonNull SurfaceContainer s) {
         Log.i(TAG, "surface destroyed");
+        com.mag.anyauto.EventLog.add("surface destroyed");
         mirror.surfaceGone();
     }
 

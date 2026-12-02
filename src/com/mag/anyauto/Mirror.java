@@ -192,7 +192,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private boolean pushedOn;
     private static final int SPLIT_GAP_PX = 4; // black line between the two apps
     private static final float PORTRAIT_ASPECT = 0.5f; // the portrait box: width / height
-    private static final double RENDER_MAX_PIXELS = 6_000_000;
+    private static final double RENDER_MAX_PIXELS = 4_000_000;
     private static final int AA_BUTTON_DP = 64;       // the band under Android Auto's show/hide button
     private static final int PANE_DP = 360;           // the second pane's width in dp at zoom 100 %
     private static final int PANE_PHONE_MAX_DP = 560;  // the pane's phone layout: at most this wide
@@ -218,8 +218,9 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         compositor = new Compositor(this.context);
         thread.start();
         io = new Handler(thread.getLooper());
-        touch = new Touch(io, this);
-        touch2 = new Touch(io, this::inject2);
+        EventLog.init(this.context);
+        touch = new Touch(io, this, "app");
+        touch2 = new Touch(io, this::inject2, "pane");
         Shell.addListener(this);
     }
 
@@ -325,6 +326,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
 
     /** Worker thread: puts the app into pane 1 (the big one, display 1) or 2 (the narrow one). */
     private void openIn(ComponentName c, int target) {
+        EventLog.add("open " + c.flattenToShortString() + " into " + (target == 0 ? "selected" : target == 1 ? "big" : "narrow") + " pane");
         boolean split = Prefs.splitOn(context) && Prefs.splitApp(context) != null;
         if (target == 0) target = split && pane2Active ? 2 : 1;
         ComponentName other = Prefs.splitApp(context);
@@ -427,6 +429,9 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
 
     /** A tap at a point of the screen surface: the navigation bar's, or the app's (worker thread). */
     private void tap(float x, float y) {
+        EventLog.add("tap " + Math.round(x) + "," + Math.round(y) + " -> "
+                + (navBar.contains((int) x, (int) y) ? "bar button " + Compositor.navButton(navBar, navSkip, dpi, y)
+                : content2.contains((int) x, (int) y) ? "pane" : content.contains((int) x, (int) y) ? "app" : "nothing"));
         if (navBar.contains((int) x, (int) y)) navTap(Compositor.navButton(navBar, navSkip, dpi, y));
         else if (content2.contains((int) x, (int) y)) {
             select(true);
@@ -510,6 +515,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
      */
     public void panMode(boolean on) {
         io.post(() -> {
+            EventLog.add("pan mode " + on);
             if (on == panning) return;
             panning = on;
             io.removeCallbacks(hidePointer);
@@ -791,22 +797,26 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     private float renderK(Rect box) {
         ComponentName a = app;
         if (a == null || box.isEmpty()) return 1f;
+        // the phone layout only (ABRP), unless the setting asks for every app: 4 times the pixels
+        // to draw made everything slower
+        if (!Prefs.isPhoneLayout(context, a) && !Prefs.sharpAll(context)) return 1f;
         int phone = Math.max(160, context.getResources().getDisplayMetrics().densityDpi);
         // the density the app is laid out at before the zoom: the portrait box's, else the car's
         float base = Prefs.isPhoneLayout(context, a) ? box.width() * 160f / PORTRAIT_DP : dpi;
         float k = phone / Math.max(1f, base);
         // not past what the GPU draws comfortably
         k = Math.min(k, (float) Math.sqrt(RENDER_MAX_PIXELS / ((double) box.width() * box.height())));
-        return k < 1.1f ? 1f : k;
+        return k < 1.1f ? 1f : Math.min(k, 2f);
     }
 
     /** The pane renders at the phone's density too, like the first app (see {@link #renderK}). */
     private float renderK2(Rect pane) {
         if (pane.isEmpty() || app2 == null) return 1f;
+        if (!Prefs.isPhoneLayout(context, app2) && !Prefs.sharpAll(context)) return 1f;
         int phone = Math.max(160, context.getResources().getDisplayMetrics().densityDpi);
         float k = phone / Math.max(1f, pane.width() * 160f / PANE_DP);
         k = Math.min(k, (float) Math.sqrt(RENDER_MAX_PIXELS / ((double) pane.width() * pane.height())));
-        return k < 1.1f ? 1f : k;
+        return k < 1.1f ? 1f : Math.min(k, 2f);
     }
 
     /** The pane's density: the car's, times the zoom; narrow, so it is a phone layout anyway. */
@@ -839,9 +849,8 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
         Prefs.setPhoneLayout(context, a, phone);
         say((phone ? "Phone layout: " : "Tablet layout: ") + label(a), false);
         if (pane) {
+            applyContent(); // the pane's density, and whether it renders at the phone's
             touch2.area(content2.width(), content2.height(), paneDpi(), null);
-            sync(); // the pane is laid out again at its new density
-            carLog();
         } else {
             applyContent(); // the app's box changes shape
         }
@@ -1025,6 +1034,8 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     /** A drag's distances; in pan mode, the knob's or touchpad's (they move the pointer). */
     public void scroll(float dx, float dy) {
         io.post(() -> {
+            EventLog.add("scroll " + Math.round(dx) + "," + Math.round(dy) + " -> "
+                    + (panning ? "pointer" : pane2Active && !content2.isEmpty() ? "pane" : "app"));
             if (panning) movePointer(dx, dy);
             else if (pane2Active && !content2.isEmpty()) touch2.scroll(dx, dy);
             else touch.scroll(dx, dy);
@@ -1033,6 +1044,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
 
     public void fling(float vx, float vy) {
         io.post(() -> {
+            EventLog.add("fling " + Math.round(vx) + "," + Math.round(vy) + (panning ? " (ignored: pointer)" : ""));
             if (panning) return;
             if (pane2Active && !content2.isEmpty()) touch2.fling(vx, vy);
             else touch.fling(vx, vy);
@@ -1041,6 +1053,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
 
     public void scale(float fx, float fy, float factor) {
         io.post(() -> {
+            EventLog.add("scale " + Math.round(fx) + "," + Math.round(fy) + " x" + String.format(java.util.Locale.ROOT, "%.3f", factor));
             float x = fx, y = fy;
             if (x < 0 || y < 0) {
                 // no focal point (the car has no touch screen): the pointer's, or the app's middle
@@ -1124,6 +1137,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
     }
 
     private void backNow() {
+        EventLog.add("back (" + (pane2Active && !content2.isEmpty() ? "pane" : "app") + ")");
         int pane = pane2Active && !content2.isEmpty() ? 2 : 1;
         long now = SystemClock.uptimeMillis();
         backCount = pane == backPane && now - lastBack < BACK_SPAM_MS ? backCount + 1 : 1;
@@ -1351,6 +1365,7 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             content2.set(pane);
             pane2Scale = k2;
             Log.i(TAG, "pane " + (pane.isEmpty() ? "off" : pane.toShortString()));
+            EventLog.add("pane " + (pane.isEmpty() ? "off" : pane.toShortString() + " k " + k2));
             compositor.content2(pane, pane2Scale);
             if (pane.isEmpty()) pane2Active = false;
             unflash(); // the outline was for the old layout
@@ -1368,11 +1383,13 @@ public final class Mirror implements Touch.Sink, Shell.Listener {
             content.set(r);
             renderScale = k;
             Log.i(TAG, "content " + content.toShortString() + " of " + screenW + "x" + screenH);
+            EventLog.add("app box " + content.toShortString() + " of " + screenW + "x" + screenH + "@" + dpi + " k " + renderScale);
             compositor.content(content, dpi, renderScale);
             touch.area(content.width(), content.height(), appDpi(), null);
         }
         if (px >= 0) showPointer(pointerShown); // still inside the app and the bar
         refreshDock(); // the apps on the screen aren't in it
+        compositor.navSplit(!content2.isEmpty());
         carLog();
         sync();
     }

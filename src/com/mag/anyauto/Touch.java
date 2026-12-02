@@ -33,7 +33,11 @@ public final class Touch {
     }
 
     static final long TAP_MS = 40;
-    static final long DRAG_END_MS = 150;
+    // Android Auto's scroll steps can be 100-200 ms apart on a slow head unit: a shorter wait
+    // lifted the finger in the middle of a drag
+    static final long DRAG_END_MS = 300;
+    // a drag that starts this soon after one that timed out goes on from where that finger was
+    private static final long DRAG_RESUME_MS = 700;
     static final long PINCH_END_MS = 200;
     private static final long FLING_STEP_MS = 8;
     private static final int FLING_STEPS = 4;
@@ -46,7 +50,12 @@ public final class Touch {
     private float slop = 10, cx, cy; // slop in px; centre of the visible area
     // a drag that follows a tap starts at the tap: Android Auto gives no finger position for
     // drags, but someone who taps a slider's thumb and drags next holds it there
-    private static final long DRAG_FROM_TAP_MS = 4000;
+    // (only right after the tap: later, a tap on a button made the next swipe start on that
+    // button, where nothing scrolls)
+    private static final long DRAG_FROM_TAP_MS = 1000;
+    private final String name;  // for the event log: "app" or "pane"
+    private long dragEnded;      // when the last drag's finger was lifted by the timeout
+    private float endX, endY;
     private float tapX, tapY;
     private long tapTime;
     private int mode = IDLE;
@@ -54,15 +63,27 @@ public final class Touch {
     private long downTime;
     private float x, y;     // finger (tap/drag) or pinch focus
     private float span;     // half the distance between the pinch fingers
-    private final Runnable end = this::endNow;
+    private final Runnable end = this::timeout;
+
+    /** No step for a while: the finger goes up; a drag that goes on soon resumes from here. */
+    private void timeout() {
+        if (mode == DRAG) {
+            dragEnded = SystemClock.uptimeMillis();
+            endX = x;
+            endY = y;
+            EventLog.add(name + " drag up (pause) at " + Math.round(x) + "," + Math.round(y));
+        }
+        endNow();
+    }
     private final MotionEvent.PointerProperties[] props = {new MotionEvent.PointerProperties(),
             new MotionEvent.PointerProperties()};
     private final MotionEvent.PointerCoords[] coords = {new MotionEvent.PointerCoords(),
             new MotionEvent.PointerCoords()};
 
-    Touch(Handler h, Sink sink) {
+    Touch(Handler h, Sink sink, String name) {
         this.h = h;
         this.sink = sink;
+        this.name = name;
         for (int i = 0; i < 2; i++) {
             props[i].id = i;
             props[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
@@ -101,8 +122,13 @@ public final class Touch {
         h.post(() -> {
             if (mode != DRAG) startDrag(-dx, -dy);
             h.removeCallbacks(end);
-            if (moveBy(-dx, -dy)) endNow();
-            else h.postDelayed(end, DRAG_END_MS);
+            if (moveBy(-dx, -dy)) {
+                EventLog.add(name + " drag up (edge) at " + Math.round(x) + "," + Math.round(y));
+                dragEnded = 0;
+                endNow();
+            } else {
+                h.postDelayed(end, DRAG_END_MS);
+            }
         });
     }
 
@@ -161,14 +187,25 @@ public final class Touch {
 
     private void startDrag(float dirX, float dirY) {
         endNow();
-        if (tapTime != 0 && SystemClock.uptimeMillis() - tapTime < DRAG_FROM_TAP_MS) {
+        long now = SystemClock.uptimeMillis();
+        String from;
+        if (dragEnded != 0 && now - dragEnded < DRAG_RESUME_MS) {
+            x = endX;
+            y = endY;
+            from = "resume";
+        } else if (tapTime != 0 && now - tapTime < DRAG_FROM_TAP_MS) {
             x = tapX;
             y = tapY;
+            from = "tap";
         } else {
             x = cx;
             y = cy;
+            from = "centre";
         }
+        dragEnded = 0;
         tapTime = 0;
+        EventLog.add(name + " drag down (" + from + ") at " + Math.round(x) + "," + Math.round(y)
+                + " of " + width + "x" + height);
         begin(DRAG);
         float len = (float) Math.hypot(dirX, dirY);
         if (len > 0) moveBy(dirX / len * slop, dirY / len * slop);
